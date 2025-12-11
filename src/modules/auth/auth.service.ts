@@ -1,0 +1,580 @@
+import {
+  Injectable,
+  UnauthorizedException,
+  BadRequestException,
+  Inject,
+  Logger,
+  ConflictException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
+import { ConfidentialClientApplication, AuthorizationUrlRequest, AuthorizationCodeRequest } from '@azure/msal-node';
+import { Client } from '@microsoft/microsoft-graph-client';
+import { eq, and, isNull } from 'drizzle-orm';
+import { DRIZZLE_CLIENT, type Database } from '../../core/db';
+import { CryptoUtil } from '../../common/utils/crypto.util';
+import { users } from '../../schema';
+import { UserService } from '../user/user.service';
+import { TenantService } from '../tenant/tenant.service';
+import { InviteService } from '../invite/invite.service';
+import { TeamService } from '../team/team.service';
+import { UserRole } from '../user/dto/user.dto';
+import { TeamMemberRole } from '../team/dto/team.dto';
+import {
+  UserPayload,
+  AuthResponseDto,
+  TokensResponseDto,
+  LoginSuccessResponseDto,
+  UserProfileDto,
+  MicrosoftUserProfile,
+} from './dto/auth.dto';
+import type { AuthenticationResult } from '@azure/msal-node';
+import { TokenService } from '../token/token.service';
+
+/**
+ * State data structure for OAuth flow
+ */
+interface StateData {
+  action: 'signup' | 'login' | 'invitation';
+  token: string;
+  timestamp: number;
+  metadata?: {
+    inviteToken?: string;
+    tenantId?: string;
+    tenantRole?: string;
+    teamId?: string | null;
+    teamRole?: string | null;
+  } | null;
+}
+
+/**
+ * AuthService
+ * Handles Microsoft OAuth2 authentication, JWT tokens, and user management
+ */
+@Injectable()
+export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+  private readonly msalClient: ConfidentialClientApplication;
+  private readonly redirectUri: string;
+  private readonly scopes = ['openid', 'profile', 'email', 'offline_access', 'User.Read'];
+
+  constructor(
+    @Inject(DRIZZLE_CLIENT) private db: Database,
+    private configService: ConfigService,
+    private jwtService: JwtService,
+    private userService: UserService,
+    private tokenService: TokenService,
+    private tenantService: TenantService,
+    private inviteService: InviteService,
+    private teamService: TeamService,
+  ) {
+    // Initialize MSAL client
+    this.redirectUri = this.configService.get<string>('MS_REDIRECT_URI')!;
+
+    const tenantId = this.configService.get<string>('MS_TENANT_ID') ?? 'common';
+    const authority =
+      tenantId === 'common'
+        ? 'https://login.microsoftonline.com/common'
+        : `https://login.microsoftonline.com/${tenantId}`;
+
+    this.msalClient = new ConfidentialClientApplication({
+      auth: {
+        clientId: this.configService.get<string>('MS_CLIENT_ID')!,
+        authority,
+        clientSecret: this.configService.get<string>('MS_CLIENT_SECRET')!,
+      },
+    });
+  }
+
+  /**
+   * Initiates Microsoft OAuth2 authentication flow.
+   * Unified entry point for signup, login, and invitation scenarios:
+   *   - Generates state payload with action and metadata
+   *   - Defines minimal scopes for profile access
+   *   - Builds authorization URL request
+   *   - Returns URL and state for client redirection
+   *
+   * @param action - Authentication context ('signup', 'login', or 'invitation')
+   * @param metadata - Optional invitation/tenant/team details
+   * @returns Authorization response containing URL, state token, and action
+   */
+  async initiateAuth(
+    action: 'signup' | 'login' | 'invitation' = 'login',
+    metadata?: {
+      inviteToken?: string;
+      tenantId?: string;
+      tenantRole?: string;
+      teamId?: string | null;
+      teamRole?: string | null;
+    },
+  ): Promise<AuthResponseDto> {
+    const state = CryptoUtil.generateRandomToken();
+    const stateData: StateData = {
+      action,
+      token: state,
+      timestamp: Date.now(),
+      metadata: metadata || null,
+    };
+
+    // Build authorization URL request
+    const authUrlRequest: AuthorizationUrlRequest = {
+      scopes: this.scopes,
+      redirectUri: this.redirectUri,
+      state: Buffer.from(JSON.stringify(stateData)).toString('base64'),
+      prompt: 'select_account',
+    };
+
+    try {
+      // Generate authorization URL for client redirection
+      const authUrl = await this.msalClient.getAuthCodeUrl(authUrlRequest);
+
+      return {
+        authUrl,
+        state,
+        action,
+      };
+    } catch (error) {
+      this.logger.error('Failed to generate auth URL', error);
+      throw new BadRequestException('Failed to initiate authentication');
+    }
+  }
+
+  /**
+   * Handles the OAuth2 authorization code callback.
+   * Unified flow for signup, login, and invitation acceptance:
+   *   - Validates state and expiry
+   *   - Exchanges authorization code for Microsoft tokens
+   *   - Retrieves user profile from Microsoft Graph
+   *   - Resolves or creates local user record
+   *   - Stores tokens and syncs avatar
+   *   - Determines onboarding status
+   *   - Issues application JWT tokens
+   *
+   * @param code - Authorization code returned by Microsoft identity platform
+   * @param state - Encoded state parameter containing action and metadata
+   * @returns Login success response with JWT tokens and user profile
+   */
+  async handleCallback(code: string, state: string): Promise<LoginSuccessResponseDto> {
+    // Decode and validate state payload
+    let stateData: StateData;
+    try {
+      // Decode URL encoding (%3d → =, etc.)
+      const decodedState = decodeURIComponent(state);
+
+      stateData = JSON.parse(Buffer.from(decodedState, 'base64').toString()) as StateData;
+    } catch {
+      throw new BadRequestException('Invalid state parameter');
+    }
+
+    // Enforce 10‑minute state expiry
+    const stateAge = Date.now() - stateData.timestamp;
+    if (stateAge > 10 * 60 * 1000) {
+      throw new BadRequestException('State expired. Please try again.');
+    }
+
+    // Build token request to exchange authorization code
+    const tokenRequest: AuthorizationCodeRequest = {
+      code,
+      scopes: this.scopes,
+      redirectUri: this.redirectUri,
+    };
+
+    try {
+      // Exchange authorization code for tokens
+      const tokenResponse: AuthenticationResult = await this.msalClient.acquireTokenByCode(tokenRequest);
+      if (!tokenResponse) {
+        throw new UnauthorizedException('Failed to acquire tokens');
+      }
+
+      // Get the serialized token cache from MSAL
+      const serializedTokenCache = this.msalClient.getTokenCache().serialize();
+
+      this.logger.debug('Successfully acquired tokens from Microsoft');
+      this.logger.debug(tokenResponse);
+      this.logger.debug('MSAL Token Cache:');
+      this.logger.debug(serializedTokenCache);
+
+      // Retrieve user profile from Microsoft Graph
+      const graphClient = Client.init({
+        authProvider: (done) => {
+          done(null, tokenResponse.accessToken);
+        },
+      });
+
+      const msProfile = (await graphClient
+        .api('/me')
+        .select('id,displayName,mail,userPrincipalName,givenName,surname,otherMails')
+        .get()) as MicrosoftUserProfile;
+
+      // Delegate to invitation flow if applicable
+      if (stateData.action === 'invitation') {
+        return this.handleInvitationCallback(msProfile, tokenResponse, stateData, serializedTokenCache);
+      }
+
+      // Resolve existing user by Microsoft ID or email
+      const email = this.extractRealEmail(msProfile);
+      let user = await this.userService.findByMsUserId(msProfile.id);
+      if (!user) {
+        user = await this.userService.findByEmail(email);
+      }
+
+      let isNewUser = false;
+
+      if (user) {
+        // Existing user: update last seen if tenant is assigned
+        if (user.tenantId) {
+          await this.userService.updateLastSeen(user.id, user.tenantId);
+        }
+        this.logger.log(`Existing user logged in: ${user.id} (${email})`);
+      } else {
+        // New user: create without tenant assignment
+        user = await this.userService.createFromMsProfile(msProfile, null);
+        isNewUser = true;
+        this.logger.log(`New user created: ${user.id} (${email})`);
+      }
+
+      // Persist Microsoft tokens
+      if (tokenResponse.account) {
+        await this.storeToken(user.id, tokenResponse, serializedTokenCache);
+      }
+
+      // Sync avatar from Microsoft Graph
+      const avatarUrl = await this.getUserAvatar(user.id, tokenResponse.accessToken);
+      if (avatarUrl && user.tenantId) {
+        await this.userService.updateAvatar(user.id, user.tenantId, avatarUrl);
+      }
+
+      // Issue application JWT tokens
+      const jwtTokens = this.generateTokens(user);
+
+      // Determine onboarding requirement
+      const hasTenant = Boolean(user.tenantId);
+      const isTenantOnboarded =
+        user.tenant && typeof user.tenant === 'object' && 'onboarded' in user.tenant
+          ? Boolean((user.tenant as { onboarded?: boolean }).onboarded)
+          : false;
+      const needsOnboarding = !hasTenant || !isTenantOnboarded;
+
+      const userProfile = await this.getUserProfile(user.id);
+      const nextPageUrl = needsOnboarding ? '/onboarding/step-1' : '/dashboard';
+
+      return {
+        accessToken: jwtTokens.accessToken,
+        refreshToken: jwtTokens.refreshToken,
+        expiresIn: jwtTokens.expiresIn,
+        user: userProfile,
+        needsOnboarding,
+        isNewUser,
+        nextPageUrl,
+        action: stateData.action,
+      };
+    } catch (error) {
+      this.logger.error('OAuth callback failed');
+      this.logger.debug(error);
+      throw new UnauthorizedException('Authentication failed');
+    }
+  }
+
+  /**
+   * Generate JWT access and refresh tokens
+   */
+  generateTokens(user: {
+    id: string;
+    tenantId: string | null;
+    email: string;
+    displayName: string;
+    role: string;
+    msUserId: string;
+  }): TokensResponseDto {
+    const payload: UserPayload = {
+      id: user.id,
+      tenantId: user.tenantId,
+      email: user.email,
+      displayName: user.displayName,
+      role: user.role,
+      msUserId: user.msUserId,
+    };
+
+    const accessToken = this.jwtService.sign(payload);
+    const refreshToken = this.jwtService.sign(payload, {
+      secret: this.configService.get('JWT_REFRESH_SECRET'),
+      expiresIn: this.configService.get('JWT_REFRESH_EXPIRES_IN', '7d'),
+    });
+
+    return {
+      accessToken,
+      refreshToken,
+      expiresIn: 24 * 60 * 60, // 24 hours in seconds
+    };
+  }
+
+  /**
+   * Validate user exists and is active
+   */
+  async validateUser(
+    userId: string,
+  ): Promise<
+    | { id: string; tenantId: string | null; email: string; displayName: string; role: string; msUserId: string }
+    | undefined
+  > {
+    const user = await this.db.query.users.findFirst({
+      where: and(eq(users.id, userId), isNull(users.deletedAt)),
+      with: { tenant: true },
+    });
+
+    return user;
+  }
+
+  /**
+   * Get user profile with tenant info
+   */
+  async getUserProfile(userId: string): Promise<UserProfileDto> {
+    const user = await this.db.query.users.findFirst({
+      where: eq(users.id, userId),
+      with: { tenant: true },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    return {
+      id: user.id,
+      email: user.email,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      role: user.role,
+      tenantId: user.tenantId,
+      tenant: user.tenant
+        ? {
+            id: user.tenant.id,
+            name: user.tenant.name,
+            status: user.tenant.status,
+          }
+        : null,
+      lastSeenAt: user.lastSeenAt,
+      createdAt: user.createdAt,
+    };
+  }
+
+  /**
+   * Refresh JWT tokens
+   */
+  async refreshTokens(refreshToken: string): Promise<TokensResponseDto> {
+    try {
+      const payload = this.jwtService.verify<{ id: string }>(refreshToken, {
+        secret: this.configService.get('JWT_REFRESH_SECRET'),
+      });
+
+      const user = await this.validateUser(payload.id);
+      if (!user) {
+        throw new UnauthorizedException('User not found');
+      }
+
+      return this.generateTokens(user);
+    } catch {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+  }
+
+  /**
+   * Processes the callback after a Microsoft invitation is accepted.
+   * - Validates invitation metadata
+   * - Resolves or creates the user record
+   * - Assigns tenant/team membership and roles
+   * - Marks invitation as accepted
+   * - Stores Microsoft tokens and syncs avatar
+   * - Issues application JWT tokens
+   *
+   * @param msProfile - Microsoft Graph user profile
+   * @param tokenResponse - Authentication result containing MS tokens
+   * @param stateData - State metadata passed with the invitation
+   * @returns Login success response with JWT tokens and user profile
+   */
+  private async handleInvitationCallback(
+    msProfile: MicrosoftUserProfile,
+    tokenResponse: AuthenticationResult,
+    stateData: StateData,
+    serializedTokenCache: string,
+  ): Promise<LoginSuccessResponseDto> {
+    const metadata = stateData.metadata;
+    const email = this.extractRealEmail(msProfile);
+
+    if (!metadata) {
+      throw new BadRequestException('Invitation metadata is missing');
+    }
+
+    this.logger.log(`Processing invitation acceptance for: ${email}`);
+
+    // Resolve existing user by Microsoft ID or email
+    let user = await this.userService.findByMsUserId(msProfile.id);
+    if (!user) {
+      user = await this.userService.findByEmail(email);
+    }
+
+    // Normalize roles from metadata
+    const tenantRole = (metadata.tenantRole as UserRole) || UserRole.MEMBER;
+    const teamRole = metadata.teamRole as TeamMemberRole | undefined;
+
+    let isNewUser = false;
+
+    if (user) {
+      // Ensure user is not already bound to another tenant
+      if (user.tenantId && user.tenantId !== metadata.tenantId) {
+        throw new BadRequestException('User already belongs to another organization');
+      }
+
+      // Assign tenant and role if missing
+      if (!user.tenantId) {
+        const [updatedUser] = await this.db
+          .update(users)
+          .set({
+            tenantId: metadata.tenantId,
+            role: tenantRole,
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, user.id))
+          .returning();
+
+        user = updatedUser;
+      }
+    } else {
+      // Create new user bound to tenant and role
+      user = await this.userService.createFromMsProfile(msProfile, metadata.tenantId || null, tenantRole);
+      isNewUser = true;
+      this.logger.log(`New user created via invitation: ${user.id} (${email})`);
+    }
+
+    // Add user to team if specified
+    if (metadata.teamId && teamRole) {
+      try {
+        await this.teamService.addMember(metadata.teamId, metadata.tenantId || '', user.id, teamRole);
+        this.logger.log(`Added user ${user.id} to team ${metadata.teamId} with role ${teamRole}`);
+      } catch (error) {
+        if (!(error instanceof ConflictException)) {
+          throw error;
+        }
+        this.logger.log(`User ${user.id} is already a member of team ${metadata.teamId}`);
+      }
+    }
+
+    // Mark invitation as accepted
+    if (metadata.inviteToken) {
+      try {
+        await this.inviteService.markAsAccepted(metadata.inviteToken);
+      } catch (error) {
+        this.logger.error(`Failed to mark invitation as accepted: ${(error as Error).message}`);
+        // Continue even if marking fails
+      }
+    }
+
+    // Persist Microsoft tokens
+    if (tokenResponse.account) {
+      await this.storeToken(user.id, tokenResponse, serializedTokenCache);
+    }
+
+    // Sync avatar from Microsoft Graph
+    const avatarUrl = await this.getUserAvatar(user.id, tokenResponse.accessToken);
+    if (avatarUrl && user.tenantId) {
+      await this.userService.updateAvatar(user.id, user.tenantId, avatarUrl);
+    }
+
+    // Generate JWT tokens
+    const jwtTokens = this.generateTokens(user);
+
+    const userProfile = await this.getUserProfile(user.id);
+    const nextPageUrl = '/dashboard';
+
+    return {
+      accessToken: jwtTokens.accessToken,
+      refreshToken: jwtTokens.refreshToken,
+      expiresIn: jwtTokens.expiresIn,
+      user: userProfile,
+      needsOnboarding: false, // Invitation flow skips onboarding
+      isNewUser,
+      nextPageUrl,
+      action: 'invitation',
+    };
+  }
+
+  /**
+   * Resolves a usable email address from a Microsoft Graph user profile.
+   * Selection order:
+   *   1. `mail` field – primary for work/school accounts
+   *   2. First entry in `otherMails` – typically set for personal accounts
+   *   3. `userPrincipalName` – fallback, may include #EXT# format for guest users
+   *
+   * @param msProfile - Microsoft Graph user profile object
+   * @returns A valid email address string
+   */
+  private extractRealEmail(msProfile: MicrosoftUserProfile): string {
+    // Use `mail` if present
+    if (msProfile.mail) {
+      return msProfile.mail;
+    }
+
+    // Otherwise, prefer the first entry in `otherMails`
+    if (msProfile.otherMails && msProfile.otherMails.length > 0) {
+      return msProfile.otherMails[0];
+    }
+
+    // Fallback to `userPrincipalName`
+    return msProfile.userPrincipalName;
+  }
+
+  /**
+   * Fetches the user's profile photo from Microsoft Graph and returns it as a Base64 data URI.
+   * The photo is retrieved once using the provided access token and can be stored for reuse.
+   *
+   * @param userId - ID of the user whose avatar is being synced
+   * @param accessToken - OAuth access token with Graph API permissions
+   * @returns Base64-encoded JPEG data URI, or null if no photo is available
+   */
+  private async getUserAvatar(userId: string, accessToken: string): Promise<string | null> {
+    try {
+      const graphClient = Client.init({
+        authProvider: (done) => {
+          done(null, accessToken);
+        },
+      });
+
+      // Retrieve raw photo bytes from Graph API
+      const photo: ArrayBuffer = (await graphClient.api('/me/photo/$value').get()) as ArrayBuffer;
+
+      // Convert ArrayBuffer to Node.js Buffer
+      const buffer = Buffer.from(photo);
+
+      // Encode as Base64 string
+      const base64Image = buffer.toString('base64');
+
+      // Return as data URI for direct use in <img src="...">
+      return `data:image/jpeg;base64,${base64Image}`;
+    } catch (error) {
+      // Log and return null if the user has no photo or request fails
+      this.logger.log(`No avatar available for user ${userId}`);
+      return null;
+    }
+  }
+
+  /**
+   * Stores the microsoft token information for a user.
+   * @param userId
+   * @param tokenResponse
+   */
+  private async storeToken(
+    userId: string,
+    tokenResponse: AuthenticationResult,
+    serializedTokenCache: string,
+    defaultScopes: string[] = this.scopes,
+  ): Promise<void> {
+    if (tokenResponse.account?.homeAccountId) {
+      await this.tokenService.store(
+        userId,
+        tokenResponse.account.homeAccountId,
+        serializedTokenCache,
+        tokenResponse.scopes ?? defaultScopes,
+        tokenResponse.expiresOn ?? new Date(Date.now() + 3600 * 1000),
+      );
+    }
+  }
+}

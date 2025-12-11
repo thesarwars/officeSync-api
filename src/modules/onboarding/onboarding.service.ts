@@ -1,0 +1,214 @@
+import { Injectable, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
+import { eq, and, isNull, sql } from 'drizzle-orm';
+import { DRIZZLE_CLIENT } from '../../core/db';
+import type { Database } from '../../core/db';
+import { Logger } from 'nestjs-pino';
+import { users, tenants, teams, invites } from '../../schema';
+import { TenantService } from '../tenant/tenant.service';
+import { UserService } from '../user/user.service';
+import { TeamService } from '../team/team.service';
+import { TeamMemberRole } from '../team/dto/team.dto';
+import { InviteService } from '../invite/invite.service';
+import { BillingService } from '../billing/billing.service';
+import {
+  SetupTenantDto,
+  CreateTeamDto,
+  SendInvitesDto,
+  OnboardingStatusDto,
+  TrialResponseDto,
+} from './dto/onboarding.dto';
+import type { UserPayload } from '../auth/dto/auth.dto';
+import type { Tenant } from '../tenant/schema/tenant.schema';
+import type { Team } from '../team/schema/team.schema';
+import type { Invite } from '../invite/schema/invite.schema';
+
+/**
+ * Onboarding Service
+ * Handles multi-step onboarding process
+ * Delegates to existing services to avoid code duplication
+ */
+@Injectable()
+export class OnboardingService {
+  constructor(
+    @Inject(DRIZZLE_CLIENT) private readonly db: Database,
+    private readonly logger: Logger,
+    private readonly tenantService: TenantService,
+    private readonly userService: UserService,
+    private readonly teamService: TeamService,
+    private readonly inviteService: InviteService,
+    private readonly billingService: BillingService,
+  ) {}
+
+  /**
+   * Step 1: Setup tenant organization details
+   * This is the first step of onboarding - creates a new tenant for the user
+   * User must not already have a tenant
+   */
+  async setupTenant(userId: string, dto: SetupTenantDto): Promise<Tenant> {
+    this.logger.log(`Setting up tenant for user: ${userId}`);
+
+    // Create new tenant via TenantService
+    const tenant = await this.tenantService.create({
+      name: dto.name,
+      companyType: dto.companyType,
+      teamSize: dto.teamSize,
+    });
+
+    // Link user to this tenant and set as owner
+    // Using direct update since this is a one-time onboarding action
+    await this.db
+      .update(users)
+      .set({
+        tenantId: tenant.id,
+        role: 'owner',
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
+
+    this.logger.log(`Tenant created and linked to user: ${tenant.id}`);
+    return tenant;
+  }
+
+  /**
+   * Step 2: Create initial team (optional)
+   * Note: Controller validates that tenantId is not null before calling this
+   */
+  async createInitialTeam(user: UserPayload, dto: CreateTeamDto): Promise<Team> {
+    // Safe: Controller validates tenantId is not null before calling this method
+    if (!user.tenantId) {
+      throw new BadRequestException('User must have a tenant to create a team');
+    }
+    const tenantId = user.tenantId;
+    this.logger.log(`Creating initial team for tenant: ${tenantId}`);
+
+    // Validate tenant not already onboarded
+    await this.validateNotOnboarded(tenantId);
+
+    // Delegate to TeamService to create team
+    const team = await this.teamService.create(tenantId, user.id, {
+      name: dto.name,
+      identifier: dto.identifier,
+      icon: dto.icon,
+    });
+
+    // Add current user as team lead
+    await this.teamService.addMember(team.id, tenantId, user.id, TeamMemberRole.LEAD);
+
+    this.logger.log(`Initial team created: ${team.id}`);
+    return team;
+  }
+
+  /**
+   * Step 3: Invite members (optional)
+   * Note: Controller validates that tenantId is not null before calling this
+   */
+  async inviteMembers(user: UserPayload, dto: SendInvitesDto): Promise<Invite[]> {
+    // Safe: Controller validates tenantId is not null before calling this method
+    if (!user.tenantId) {
+      throw new BadRequestException('User must have a tenant to invite members');
+    }
+    const tenantId = user.tenantId;
+    this.logger.log(`Inviting ${dto.emails.length} members for tenant: ${tenantId}`);
+
+    // Validate tenant not already onboarded
+    await this.validateNotOnboarded(tenantId);
+
+    // Delegate to InviteService to create invites
+    const invites = await Promise.all(
+      dto.emails.map((email) =>
+        this.inviteService.create(tenantId, user.id, {
+          email,
+          teamId: dto.teamId,
+        }),
+      ),
+    );
+
+    this.logger.log(`${invites.length} invites created`);
+    return invites;
+  }
+
+  /**
+   * Step 4: Start trial - FINAL STEP (marks onboarding complete)
+   */
+  async startTrial(tenantId: string): Promise<TrialResponseDto> {
+    this.logger.log(`Starting trial for tenant: ${tenantId}`);
+
+    // Validate tenant not already onboarded
+    await this.validateNotOnboarded(tenantId);
+
+    // Use transaction to ensure atomicity
+    return this.db.transaction(async () => {
+      // 1. Mark tenant as onboarded
+      await this.tenantService.markAsOnboarded(tenantId);
+
+      // 2. Create trial subscription
+      const subscription = await this.billingService.createTrialSubscription(tenantId);
+
+      // 3. Create default tenant preferences
+      await this.tenantService.createDefaultPreferences(tenantId);
+
+      this.logger.log(`Onboarding completed for tenant: ${tenantId}`);
+
+      return {
+        success: true,
+        trialEndsAt: subscription.trialEnd!,
+        subscriptionId: subscription.id,
+      };
+    });
+  }
+
+  /**
+   * Get onboarding progress status
+   */
+  async getOnboardingStatus(tenantId: string): Promise<OnboardingStatusDto> {
+    const tenant = await this.db.query.tenants.findFirst({
+      where: eq(tenants.id, tenantId),
+    });
+
+    if (!tenant) {
+      throw new NotFoundException('Tenant not found');
+    }
+
+    // Check if steps are completed
+    const hasTenantSetup = Boolean(tenant.companyType);
+
+    const [teamCount] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(teams)
+      .where(and(eq(teams.tenantId, tenantId), isNull(teams.deletedAt)));
+    const hasTeam = Number(teamCount.count) > 0;
+
+    const [inviteCount] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(invites)
+      .where(eq(invites.tenantId, tenantId));
+    const hasInvites = Number(inviteCount.count) > 0;
+
+    return {
+      completed: tenant.onboarded,
+      steps: {
+        tenantSetup: hasTenantSetup,
+        teamCreated: hasTeam,
+        invitesSent: hasInvites,
+        trialStarted: tenant.onboarded,
+      },
+    };
+  }
+
+  /**
+   * Helper: Validate tenant is not already onboarded
+   */
+  private async validateNotOnboarded(tenantId: string): Promise<void> {
+    const tenant = await this.db.query.tenants.findFirst({
+      where: eq(tenants.id, tenantId),
+    });
+
+    if (!tenant) {
+      throw new NotFoundException('Tenant not found');
+    }
+
+    if (tenant.onboarded) {
+      throw new BadRequestException('Onboarding already completed. Cannot modify onboarding steps.');
+    }
+  }
+}

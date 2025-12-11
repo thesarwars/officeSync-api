@@ -1,0 +1,188 @@
+import { Controller, Get, Post, Delete, Param, Query, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
+import { EmailService } from './email.service';
+import { CurrentUser, CurrentTenant } from '../../common/decorators';
+import type { UserPayload } from '../auth/dto/auth.dto';
+import {
+  EmailMessageDto,
+  EmailConversationDto,
+  EmailListResponseDto,
+  ListMessagesQueryDto,
+  SendEmailDto,
+  ReplyEmailDto,
+  ForwardEmailDto,
+  SetFollowUpDto,
+  MailFoldersDto,
+} from './dto/email.dto';
+
+/**
+ * Email Controller
+ * Handles Microsoft Outlook email operations
+ *
+ * Note: All endpoints require authentication and mail integration
+ */
+@ApiTags('Email')
+@Controller('email')
+@ApiBearerAuth()
+export class EmailController {
+  constructor(private readonly service: EmailService) {}
+
+  /**
+   * Get mail folders
+   */
+  @Get('folders')
+  @ApiOperation({
+    summary: 'Get mail folders',
+    description: 'Retrieve all mail folders (inbox, sent, drafts, junk, etc.)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Mail folders retrieved successfully',
+    type: MailFoldersDto,
+  })
+  async getMailFolders(@CurrentUser() user: UserPayload): Promise<MailFoldersDto> {
+    return this.service.getMailFolders(user.id);
+  }
+
+  /**
+   * List messages
+   */
+  @Get('messages')
+  @ApiOperation({
+    summary: 'List email messages',
+    description: 'List messages from a specific folder with optional filters',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Messages retrieved successfully',
+    type: EmailListResponseDto,
+  })
+  async listMessages(
+    @CurrentUser() user: UserPayload,
+    @Query() query: ListMessagesQueryDto,
+  ): Promise<EmailListResponseDto> {
+    return this.service.listMessages(user.id, query);
+  }
+
+  /**
+   * Get single message
+   */
+  @Get('messages/:id')
+  @ApiOperation({
+    summary: 'Get single message',
+    description: 'Retrieve a single email message by ID with full body content',
+  })
+  @ApiParam({ name: 'id', description: 'Message ID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Message retrieved successfully',
+    type: EmailMessageDto,
+  })
+  async getMessage(@CurrentUser() user: UserPayload, @Param('id') messageId: string): Promise<EmailMessageDto> {
+    return this.service.getMessage(user.id, messageId);
+  }
+
+  /**
+   * Get conversation
+   */
+  @Get('conversations/:id')
+  @ApiOperation({
+    summary: 'Get email conversation',
+    description: 'Retrieve all messages in a conversation thread',
+  })
+  @ApiParam({ name: 'id', description: 'Conversation ID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Conversation retrieved successfully',
+    type: EmailConversationDto,
+  })
+  async getConversation(
+    @CurrentUser() user: UserPayload,
+    @Param('id') conversationId: string,
+  ): Promise<EmailConversationDto> {
+    return this.service.getConversation(user.id, conversationId);
+  }
+
+  /**
+   * Send new email
+   */
+  @Post('messages')
+  @ApiOperation({
+    summary: 'Send new email',
+    description: 'Send a new email message',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Email sent successfully',
+    type: EmailMessageDto,
+  })
+  async sendEmail(@CurrentUser() user: UserPayload, @Body() emailDto: SendEmailDto): Promise<EmailMessageDto> {
+    return this.service.sendEmail(user.id, emailDto);
+  }
+
+  /**
+   * Reply to message
+   */
+  @Post('messages/:id/reply')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Reply to email',
+    description: 'Reply or reply-all to an email message',
+  })
+  @ApiParam({ name: 'id', description: 'Message ID to reply to' })
+  @ApiResponse({
+    status: 204,
+    description: 'Reply sent successfully',
+  })
+  async replyToEmail(
+    @CurrentUser() user: UserPayload,
+    @Param('id') messageId: string,
+    @Body() replyDto: ReplyEmailDto,
+  ): Promise<void> {
+    return this.service.replyToEmail(user.id, messageId, replyDto);
+  }
+
+  /**
+   * Forward message
+   */
+  @Post('messages/:id/forward')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Forward email',
+    description: 'Forward an email message to other recipients',
+  })
+  @ApiParam({ name: 'id', description: 'Message ID to forward' })
+  @ApiResponse({
+    status: 204,
+    description: 'Email forwarded successfully',
+  })
+  async forwardEmail(
+    @CurrentUser() user: UserPayload,
+    @Param('id') messageId: string,
+    @Body() forwardDto: ForwardEmailDto,
+  ): Promise<void> {
+    return this.service.forwardEmail(user.id, messageId, forwardDto);
+  }
+
+  /**
+   * Set follow-up reminder
+   */
+  @Post('messages/:id/followup-reminder')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Set follow-up reminder',
+    description: 'Set a follow-up flag and reminder for an email',
+  })
+  @ApiParam({ name: 'id', description: 'Message ID' })
+  @ApiResponse({
+    status: 204,
+    description: 'Follow-up reminder set successfully',
+  })
+  async setFollowUp(
+    @CurrentUser() user: UserPayload,
+    @Param('id') messageId: string,
+    @Body() followUpDto: SetFollowUpDto,
+  ): Promise<void> {
+    return this.service.setFollowUp(user.id, messageId, followUpDto);
+  }
+}

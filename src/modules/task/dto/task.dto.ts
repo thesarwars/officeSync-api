@@ -1,0 +1,198 @@
+import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import { IsString, IsOptional, IsEnum, IsUUID, IsArray, IsDateString, IsNumber, Min } from 'class-validator';
+
+/**
+ * Task priority enum (shared with Project)
+ */
+export enum TaskPriority {
+  LOW = 'low',
+  MEDIUM = 'medium',
+  HIGH = 'high',
+}
+
+/**
+ * DTO for creating a new task
+ */
+export class CreateTaskDto {
+  @ApiPropertyOptional({ description: 'Project UUID the task belongs to' })
+  @IsOptional()
+  @IsUUID()
+  projectId?: string;
+
+  @ApiProperty({ description: 'Task name' })
+  @IsString()
+  name: string;
+
+  @ApiPropertyOptional({ description: 'Task status UUID (FK to task_statuses)' })
+  @IsOptional()
+  @IsUUID()
+  statusId?: string;
+
+  @ApiPropertyOptional({ description: 'Team UUID the task belongs to' })
+  @IsOptional()
+  @IsUUID()
+  teamId?: string;
+
+  @ApiPropertyOptional({ description: 'Array of assignee user UUIDs', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  assignees?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Task priority',
+    enum: TaskPriority,
+    default: TaskPriority.MEDIUM,
+  })
+  @IsOptional()
+  @IsEnum(TaskPriority)
+  priority?: TaskPriority;
+
+  @ApiPropertyOptional({ description: 'Task start date (ISO 8601)' })
+  @IsOptional()
+  @IsDateString()
+  startDate?: string;
+
+  @ApiPropertyOptional({ description: 'Task end date (ISO 8601)' })
+  @IsOptional()
+  @IsDateString()
+  endDate?: string;
+
+  @ApiPropertyOptional({ description: 'Task budget (numeric value)' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  budget?: number;
+
+  @ApiPropertyOptional({ description: 'Short summary of the task' })
+  @IsOptional()
+  @IsString()
+  shortSummary?: string;
+
+  @ApiPropertyOptional({ description: 'Task description' })
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @ApiPropertyOptional({ description: 'Parent task UUID (for sub-tasks)' })
+  @IsOptional()
+  @IsUUID()
+  parentTaskId?: string;
+
+  @ApiPropertyOptional({ description: 'Email message ID from Microsoft Graph to link with task' })
+  @IsOptional()
+  @IsString()
+  messageId?: string;
+
+  @ApiPropertyOptional({ description: 'Email subject snapshot' })
+  @IsOptional()
+  @IsString()
+  subjectSnapshot?: string;
+}
+
+/**
+ * DTO for updating an existing task
+ */
+export class UpdateTaskDto extends PartialType(CreateTaskDto) {}
+
+/**
+ * Response DTO for task data
+ */
+export class TaskResponseDto {
+  @ApiProperty({ description: 'Task UUID' })
+  id: string;
+
+  @ApiPropertyOptional({ description: 'Project UUID' })
+  projectId?: string | null;
+
+  @ApiProperty({ description: 'Task identifier (e.g., "ENG-123" or "TASK-456")' })
+  taskIdentifier: string;
+
+  @ApiPropertyOptional({ description: 'Parent task UUID (for sub-tasks)' })
+  parentTaskId?: string | null;
+
+  @ApiProperty({ description: 'Task name' })
+  name: string;
+
+  @ApiPropertyOptional({ description: 'Task status UUID (FK to task_statuses)' })
+  statusId?: string | null;
+
+  @ApiPropertyOptional({ description: 'Team UUID' })
+  teamId?: string | null;
+
+  @ApiProperty({ description: 'Array of assignee user UUIDs', type: [String] })
+  assignees: string[];
+
+  @ApiProperty({ description: 'Task priority', enum: TaskPriority })
+  priority: 'low' | 'medium' | 'high';
+
+  @ApiPropertyOptional({ description: 'Task start date' })
+  startDate?: string | null;
+
+  @ApiPropertyOptional({ description: 'Task end date' })
+  endDate?: string | null;
+
+  @ApiPropertyOptional({ description: 'Task budget' })
+  budget?: number | null;
+
+  @ApiPropertyOptional({ description: 'Short summary of the task' })
+  shortSummary?: string | null;
+
+  @ApiPropertyOptional({ description: 'Task description' })
+  description?: string | null;
+
+  @ApiProperty({ description: 'User UUID who created the task' })
+  createdBy: string;
+
+  @ApiProperty({ description: 'Creation timestamp' })
+  createdAt: Date;
+
+  @ApiProperty({ description: 'Last update timestamp' })
+  updatedAt: Date;
+
+  @ApiPropertyOptional({ description: 'Soft deletion timestamp' })
+  deletedAt?: Date | null;
+}
+
+/**
+ * DTO for linking an email message to a task
+ */
+export class LinkMessageDto {
+  @ApiProperty({ description: 'Message ID from Microsoft Graph' })
+  @IsString()
+  messageId: string;
+
+  @ApiPropertyOptional({ description: 'Email subject snapshot' })
+  @IsOptional()
+  @IsString()
+  subjectSnapshot?: string;
+}
+
+/**
+ * Response DTO for linked task email/message
+ */
+export class TaskEmailResponseDto {
+  @ApiProperty({ description: 'Link UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Task UUID' })
+  taskId: string;
+
+  @ApiProperty({ description: 'Email message ID' })
+  messageId: string;
+
+  @ApiPropertyOptional({ description: 'Email subject snapshot' })
+  subjectSnapshot?: string | null;
+
+  @ApiProperty({ description: 'User UUID who linked the message' })
+  linkedBy: string;
+
+  @ApiProperty({ description: 'Timestamp when the message was linked' })
+  linkedAt: Date;
+
+  @ApiProperty({ description: 'Creation timestamp' })
+  createdAt: Date;
+
+  @ApiProperty({ description: 'Last update timestamp' })
+  updatedAt: Date;
+}

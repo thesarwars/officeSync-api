@@ -1,0 +1,42 @@
+# Dev dependencies
+node_modules/
+*/dev.db
+scripts/generated/
+
+# Build output
+dist/
+coverage/
+
+# Logs
+*.log
+npm-debug.log
+yarn-error.log
+.pnpm-debug.log
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# TypeScript artifacts
+*.tsbuildinfo
+
+# IDE/editor configs
+.vscode/
+.idea/
+
+# Private space
+.private/
+.agent-notes/
+*AGENTS.md
+*CLAUDE.md
+*WARP.md
+*development-plan.md
+
+
+# OS-specific files
+.DS_Store
+Thumbs.db
+
+# Demo client (local only)
+demo-client/

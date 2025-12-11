@@ -1,0 +1,116 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
+import { AppController } from './app.controller';
+import { AppService } from './app.service';
+import { LoggerModule } from 'nestjs-pino';
+import { validateEnvironment } from './config/env.validation';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { TransformInterceptor } from './common/interceptors/transform.interceptor';
+import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
+import { TenantGuard } from './common/guards/tenant.guard';
+import { AuthModule } from './modules/auth/auth.module';
+import { OnboardingModule } from './modules/onboarding/onboarding.module';
+import { IntegrationModule } from './modules/integration/integration.module';
+import { TokenModule } from './modules/token/token.module';
+import { TenantModule } from './modules/tenant/tenant.module';
+import { UserModule } from './modules/user/user.module';
+import { TeamModule } from './modules/team/team.module';
+import { InviteModule } from './modules/invite/invite.module';
+import { BillingModule } from './modules/billing/billing.module';
+import { ProjectModule } from './modules/project/project.module';
+import { TaskModule } from './modules/task/task.module';
+import { ActivityModule } from './modules/activity/activity.module';
+import { EmailModule } from './modules/email/email.module';
+import { CalendarModule } from './modules/calendar/calendar.module';
+import { SettingsModule } from './modules/settings/settings.module';
+
+@Module({
+  imports: [
+    // Global configuration with validation
+    ConfigModule.forRoot({
+      isGlobal: true,
+      cache: true,
+      validate: (config) => validateEnvironment(config),
+    }),
+
+    // Pino logger configuration
+    LoggerModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        pinoHttp: {
+          level: config.get<string>('LOG_LEVEL', 'info'),
+          transport:
+            config.get('NODE_ENV') === 'development'
+              ? {
+                  target: 'pino-pretty',
+                  options: {
+                    colorize: true,
+                    singleLine: true,
+                    translateTime: 'HH:MM:ss Z',
+                    ignore: 'pid,hostname',
+                  },
+                }
+              : undefined,
+        },
+      }),
+    }),
+
+    // Import feature modules here
+    AuthModule,
+    OnboardingModule,
+    IntegrationModule,
+    TokenModule,
+    TenantModule,
+    UserModule,
+    TeamModule,
+    InviteModule,
+    BillingModule,
+    ProjectModule,
+    TaskModule,
+    ActivityModule,
+    EmailModule,
+    CalendarModule,
+    SettingsModule,
+  ],
+  controllers: [AppController],
+  providers: [
+    AppService,
+    /**
+     * Global Guards
+     * Guards are executed in the order they are registered.
+     *
+     * Execution Order:
+     * 1. JwtAuthGuard - Validates JWT token, populates request.user with JWT payload (id, tenantId, email, role, etc.)
+     * 2. TenantGuard - Extracts tenantId from request.user, attaches it to request.tenantId for RLS enforcement
+     * 3. RolesGuard - Applied per-route via @UseGuards(RolesGuard) and @Roles() decorator
+     *
+     * Decorator Usage:
+     * - @Public() - Skip JWT authentication and tenant validation (for public routes like auth endpoints)
+     * - @SkipTenantGuard() - Require JWT auth but skip tenant validation (for onboarding routes)
+     * - @Roles('admin') - Require specific user roles for access (after RolesGuard is applied)
+     */
+    // Global JWT authentication guard - validates tokens and populates request.user
+    {
+      provide: APP_GUARD,
+      useClass: JwtAuthGuard,
+    },
+    // Global tenant context guard - extracts tenantId from JWT and enforces tenant isolation
+    {
+      provide: APP_GUARD,
+      useClass: TenantGuard,
+    },
+    // Global exception filter
+    {
+      provide: APP_FILTER,
+      useClass: HttpExceptionFilter,
+    },
+    // Global response transform interceptor
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: TransformInterceptor,
+    },
+  ],
+})
+export class AppModule {}

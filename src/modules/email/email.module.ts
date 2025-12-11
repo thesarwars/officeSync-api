@@ -1,0 +1,22 @@
+import { Module } from '@nestjs/common';
+import { EmailController } from './email.controller';
+import { EmailService } from './email.service';
+import { DatabaseModule } from '../../core/db';
+import { IntegrationModule } from '../integration/integration.module';
+import { TokenModule } from '../token/token.module';
+
+/**
+ * Email Module
+ * Handles Microsoft Outlook email operations via Graph API
+ *
+ * Dependencies:
+ * - DatabaseModule: For storing email links to projects/tasks
+ * - IntegrationModule: For Graph API access tokens
+ */
+@Module({
+  imports: [DatabaseModule, IntegrationModule, TokenModule],
+  controllers: [EmailController],
+  providers: [EmailService],
+  exports: [EmailService],
+})
+export class EmailModule {}

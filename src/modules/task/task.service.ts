@@ -1,0 +1,368 @@
+import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
+import { eq, and, isNull, or } from 'drizzle-orm';
+import { DRIZZLE_CLIENT } from '../../core/db';
+import type { Database } from '../../core/db';
+import { Logger } from 'nestjs-pino';
+import { tasks, taskEmails, taskSequences, Task, TaskEmail } from './schema/task.schema';
+import { taskStatuses } from '../settings/schema/settings.schema';
+import { ProjectService } from '../project/project.service';
+import { TaskPriority, CreateTaskDto, UpdateTaskDto, LinkMessageDto, TaskResponseDto } from './dto/task.dto';
+import { ResponseDTO } from '../../common/utils/response-dto.util';
+
+/**
+ * Task Service
+ * Handles all task-related business logic with tenant isolation
+ * Supports hierarchical tasks (sub-tasks) and unique task identifiers
+ */
+@Injectable()
+export class TaskService {
+  constructor(
+    @Inject(DRIZZLE_CLIENT) private readonly db: Database,
+    private readonly logger: Logger,
+    private readonly projectService: ProjectService,
+  ) {}
+
+  /**
+   * Create a new task with smart defaults
+   * - Auto-generates task identifier based on project or global sequence
+   * - Sets default status if not provided
+   * - Sets default priority to MEDIUM if not provided
+   * - Links email message if messageId provided
+   * Task identifier format:
+   * - If linked to a project: {PROJECT_IDENTIFIER}-{SEQUENCE_NUMBER} (e.g., "ENG-123")
+   * - If not linked to project: "TASK-{INCREMENTAL_NUMBER}" (e.g., "TASK-456")
+   */
+  async create(tenantId: string, userId: string, createDto: CreateTaskDto): Promise<TaskResponseDto> {
+    this.logger.log(`Creating task for tenant: ${tenantId}`);
+
+    // Generate task identifier
+    let taskIdentifier: string;
+
+    if (createDto.projectId) {
+      // Verify project exists and belongs to tenant
+      const project = await this.projectService.findOne(tenantId, createDto.projectId);
+
+      // Get next task number from task sequences
+      const taskNumber = await this.getNextTaskNumber(createDto.projectId);
+      taskIdentifier = `${project.identifier}-${taskNumber}`;
+    } else {
+      // Generate standalone task identifier using global sequence
+      const taskNumber = await this.getNextTaskNumber(null);
+      taskIdentifier = `TASK-${taskNumber}`;
+    }
+
+    // If parent task is specified, verify it exists
+    if (createDto.parentTaskId) {
+      await this.findOne(tenantId, createDto.parentTaskId);
+    }
+
+    // Get default status if not provided
+    let statusId = createDto.statusId || undefined;
+    if (!statusId) {
+      const defaultStatusId = await this.getDefaultTaskStatusId(tenantId);
+      statusId = defaultStatusId || undefined;
+    }
+
+    // Set default priority if not provided
+    const priority = createDto.priority || TaskPriority.MEDIUM;
+
+    // Create task
+    const [task] = await this.db
+      .insert(tasks)
+      .values({
+        tenantId,
+        taskIdentifier,
+        projectId: createDto.projectId,
+        name: createDto.name,
+        statusId,
+        teamId: createDto.teamId,
+        assignees: createDto.assignees || [],
+        priority,
+        startDate: createDto.startDate,
+        endDate: createDto.endDate,
+        budget: createDto.budget,
+        shortSummary: createDto.shortSummary,
+        description: createDto.description,
+        parentTaskId: createDto.parentTaskId,
+        createdBy: userId,
+      })
+      .returning();
+
+    if (!task) {
+      throw new BadRequestException('Failed to create task');
+    }
+
+    // Link email message if provided
+    if (createDto.messageId) {
+      await this.linkMessage(tenantId, task.id, userId, {
+        messageId: createDto.messageId,
+        subjectSnapshot: createDto.subjectSnapshot,
+      });
+    }
+
+    this.logger.log(`Task created successfully: ${task.id} with identifier: ${taskIdentifier}`);
+    return ResponseDTO.map(TaskResponseDto, task) as TaskResponseDto;
+  }
+
+  /**
+   * Get next task number from task_sequences
+   * @param projectId - Project ID for project-specific sequence, null for global TASK-{n} sequence
+   */
+  private async getNextTaskNumber(projectId: string | null): Promise<number> {
+    // Find or create sequence
+    const [sequence] = await this.db
+      .select()
+      .from(taskSequences)
+      .where(
+        projectId
+          ? and(eq(taskSequences.projectId, projectId), isNull(taskSequences.deletedAt))
+          : and(isNull(taskSequences.projectId), isNull(taskSequences.deletedAt)),
+      )
+      .limit(1);
+
+    if (sequence) {
+      // Increment existing sequence
+      const nextNumber = sequence.nextTaskNumber;
+
+      await this.db
+        .update(taskSequences)
+        .set({
+          nextTaskNumber: nextNumber + 1,
+          updatedAt: new Date(),
+        })
+        .where(eq(taskSequences.id, sequence.id));
+
+      return nextNumber;
+    } else {
+      // Create new sequence
+      const [newSequence] = await this.db
+        .insert(taskSequences)
+        .values({
+          projectId,
+          nextTaskNumber: 2, // Next one will be 2
+        })
+        .returning();
+
+      return 1; // First task number
+    }
+  }
+
+  /**
+   * Get default task status ID for tenant
+   * Returns first task status (by order) or null if none exist
+   */
+  private async getDefaultTaskStatusId(tenantId: string): Promise<string | null> {
+    const [defaultStatus] = await this.db
+      .select()
+      .from(taskStatuses)
+      .where(and(eq(taskStatuses.tenantId, tenantId), isNull(taskStatuses.deletedAt)))
+      .orderBy(taskStatuses.order)
+      .limit(1);
+
+    return defaultStatus?.id || null;
+  }
+
+  /**
+   * Find all tasks for a tenant (non-deleted)
+   * Can be filtered by projectId or other criteria in the future
+   */
+  async findAll(tenantId: string, projectId?: string): Promise<TaskResponseDto[]> {
+    this.logger.log(`Finding all tasks for tenant: ${tenantId}`);
+
+    const conditions = [eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)];
+
+    if (projectId) {
+      conditions.push(eq(tasks.projectId, projectId));
+    }
+
+    const allTasks = await this.db
+      .select()
+      .from(tasks)
+      .where(and(...conditions));
+    
+    return ResponseDTO.map(TaskResponseDto, allTasks) as TaskResponseDto[];
+  }
+
+  /**
+   * Find a single task by ID
+   */
+  async findOne(tenantId: string, taskId: string): Promise<TaskResponseDto> {
+    this.logger.log(`Finding task: ${taskId} for tenant: ${tenantId}`);
+
+    const [task] = await this.db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, taskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)))
+      .limit(1);
+
+    if (!task) {
+      throw new NotFoundException(`Task not found`);
+    }
+
+    return ResponseDTO.map(TaskResponseDto, task) as TaskResponseDto;
+  }
+
+  /**
+   * Get all sub-tasks of a parent task
+   */
+  async findSubTasks(tenantId: string, parentTaskId: string): Promise<TaskResponseDto[]> {
+    this.logger.log(`Finding sub-tasks for parent task: ${parentTaskId}`);
+
+    // Verify parent task exists
+    await this.findOne(tenantId, parentTaskId);
+
+    const subTasks = await this.db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.parentTaskId, parentTaskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)));
+    
+    return ResponseDTO.map(TaskResponseDto, subTasks) as TaskResponseDto[];
+  }
+
+  /**
+   * Update a task
+   */
+  async update(tenantId: string, taskId: string, updateDto: UpdateTaskDto): Promise<TaskResponseDto> {
+    this.logger.log(`Updating task: ${taskId} for tenant: ${tenantId}`);
+
+    // Verify task exists
+    await this.findOne(tenantId, taskId);
+
+    // If parent task is being changed, verify new parent exists
+    if (updateDto.parentTaskId) {
+      await this.findOne(tenantId, updateDto.parentTaskId);
+
+      // Prevent circular parent-child relationships
+      if (updateDto.parentTaskId === taskId) {
+        throw new BadRequestException('A task cannot be its own parent');
+      }
+    }
+
+    const [updatedTask] = await this.db
+      .update(tasks)
+      .set({
+        ...updateDto,
+        updatedAt: new Date(),
+      })
+      .where(eq(tasks.id, taskId))
+      .returning();
+
+    if (!updatedTask) {
+      throw new BadRequestException('Failed to update task');
+    }
+
+    this.logger.log(`Task updated successfully: ${taskId}`);
+    return ResponseDTO.map(TaskResponseDto, updatedTask) as TaskResponseDto;
+  }
+
+  /**
+   * Soft delete a task
+   */
+  async remove(tenantId: string, taskId: string): Promise<void> {
+    this.logger.log(`Soft deleting task: ${taskId} for tenant: ${tenantId}`);
+
+    // Verify task exists
+    await this.findOne(tenantId, taskId);
+
+    // Check if task has sub-tasks
+    const subTasks = await this.findSubTasks(tenantId, taskId);
+    if (subTasks.length > 0) {
+      throw new BadRequestException('Cannot delete task with sub-tasks. Delete sub-tasks first.');
+    }
+
+    await this.db
+      .update(tasks)
+      .set({
+        deletedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(tasks.id, taskId));
+
+    this.logger.log(`Task soft deleted successfully: ${taskId}`);
+  }
+
+  /**
+   * Link an email message to a task
+   */
+  async linkMessage(tenantId: string, taskId: string, userId: string, linkDto: LinkMessageDto): Promise<TaskEmail> {
+    this.logger.log(`Linking message ${linkDto.messageId} to task: ${taskId}`);
+
+    // Verify task exists and belongs to tenant
+    await this.findOne(tenantId, taskId);
+
+    // Check if message is already linked
+    const existing = await this.db
+      .select()
+      .from(taskEmails)
+      .where(
+        and(eq(taskEmails.taskId, taskId), eq(taskEmails.messageId, linkDto.messageId), isNull(taskEmails.deletedAt)),
+      )
+      .limit(1);
+
+    if (existing.length > 0) {
+      throw new ConflictException('Email message is already linked to this task');
+    }
+
+    const [linkedMessage] = await this.db
+      .insert(taskEmails)
+      .values({
+        taskId,
+        messageId: linkDto.messageId,
+        subjectSnapshot: linkDto.subjectSnapshot,
+        linkedBy: userId,
+      })
+      .returning();
+
+    if (!linkedMessage) {
+      throw new BadRequestException('Failed to link message');
+    }
+
+    this.logger.log(`Message linked successfully to task: ${taskId}`);
+    return linkedMessage;
+  }
+
+  /**
+   * Get all linked messages for a task
+   */
+  async getLinkedMessages(tenantId: string, taskId: string): Promise<TaskEmail[]> {
+    this.logger.log(`Getting linked messages for task: ${taskId}`);
+
+    // Verify task exists and belongs to tenant
+    await this.findOne(tenantId, taskId);
+
+    return this.db
+      .select()
+      .from(taskEmails)
+      .where(and(eq(taskEmails.taskId, taskId), isNull(taskEmails.deletedAt)));
+  }
+
+  /**
+   * Unlink an email message from a task
+   */
+  async unlinkMessage(tenantId: string, taskId: string, messageId: string): Promise<void> {
+    this.logger.log(`Unlinking message ${messageId} from task: ${taskId}`);
+
+    // Verify task exists and belongs to tenant
+    await this.findOne(tenantId, taskId);
+
+    const [messageLink] = await this.db
+      .select()
+      .from(taskEmails)
+      .where(and(eq(taskEmails.taskId, taskId), eq(taskEmails.messageId, messageId), isNull(taskEmails.deletedAt)))
+      .limit(1);
+
+    if (!messageLink) {
+      throw new NotFoundException('Message link not found');
+    }
+
+    await this.db
+      .update(taskEmails)
+      .set({
+        deletedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(taskEmails.id, messageLink.id));
+
+    this.logger.log(`Message unlinked successfully from task: ${taskId}`);
+  }
+}

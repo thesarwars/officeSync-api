@@ -1,0 +1,532 @@
+import { Injectable, Inject, BadRequestException, UnauthorizedException, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+// import { Logger } from 'nestjs-pino';
+import { ConfidentialClientApplication } from '@azure/msal-node';
+import type { AuthenticationResult } from '@azure/msal-node';
+import { Client } from '@microsoft/microsoft-graph-client';
+import { eq, and, isNull } from 'drizzle-orm';
+import { DRIZZLE_CLIENT } from '../../core/db';
+import type { Database } from '../../core/db';
+import { CryptoUtil } from '../../common/utils/crypto.util';
+import { integrations, msSubscriptions } from '../../schema';
+import {
+  IntegrationType,
+  IntegrationStatus,
+  IntegrationDto,
+  IntegrationStatusDto,
+  OutlookIntegrationResponseDto,
+  CreateGraphSubscriptionDto,
+  GraphSubscriptionDto,
+} from './dto/integration.dto';
+import { TokenService } from '../token/token.service';
+
+/**
+ * Integration Service
+ * Handles Microsoft Graph integrations, token management, and webhooks
+ */
+@Injectable()
+export class IntegrationService {
+  private readonly table = 'integrations';
+  private readonly logger = new Logger(IntegrationService.name);
+  private readonly msalClient: ConfidentialClientApplication;
+  private readonly redirectUri: string;
+  private readonly outlookScopes: string[];
+
+  constructor(
+    @Inject(DRIZZLE_CLIENT) private db: Database,
+    private configService: ConfigService,
+    private tokenService: TokenService,
+  ) {
+    // Initialize MSAL client for integration
+    this.redirectUri = this.configService.get<string>('MS_INTEGRATION_REDIRECT_URI')!;
+    const tenantId = this.configService.get<string>('MS_TENANT_ID') ?? 'common';
+    const authority =
+      tenantId === 'common'
+        ? 'https://login.microsoftonline.com/common'
+        : `https://login.microsoftonline.com/${tenantId}`;
+
+    this.msalClient = new ConfidentialClientApplication({
+      auth: {
+        clientId: this.configService.get<string>('MS_CLIENT_ID')!,
+        authority,
+        clientSecret: this.configService.get<string>('MS_CLIENT_SECRET')!,
+      },
+    });
+
+    // Set default scopes for token acquisition for Outlook integration
+    this.outlookScopes = this.getRequiredScopes(IntegrationType.MS_OUTLOOK);
+  }
+
+  /**
+   * Get all integrations for a user
+   */
+  async getIntegrations(userId: string, tenantId: string): Promise<IntegrationDto[]> {
+    const userIntegrations = await this.db.query.integrations.findMany({
+      where: and(eq(integrations.userId, userId), eq(integrations.tenantId, tenantId), isNull(integrations.deletedAt)),
+    });
+
+    return userIntegrations.map((integration) => ({
+      id: integration.id,
+      tenantId: integration.tenantId,
+      userId: integration.userId,
+      type: integration.type as IntegrationType,
+      status: integration.status as IntegrationStatus,
+      scopes: integration.scopes,
+      lastSyncAt: integration.lastSyncAt,
+      createdAt: integration.createdAt,
+      updatedAt: integration.updatedAt,
+    }));
+  }
+
+  /**
+   * Initiate Outlook integration
+   * Encodes user and tenant info in state for secure callback handling
+   */
+  async initiateOutlookIntegration(
+    type: IntegrationType,
+    userId: string,
+    tenantId: string,
+  ): Promise<OutlookIntegrationResponseDto> {
+    const randomToken = CryptoUtil.generateRandomToken();
+
+    // Encode user and tenant info in state for callback
+    const stateData = {
+      type,
+      userId,
+      tenantId,
+      token: randomToken,
+      timestamp: Date.now(),
+    };
+    const state = Buffer.from(JSON.stringify(stateData)).toString('base64');
+
+    this.logger.debug(
+      `Initiating Outlook Integration with type ${type}, redirect uri: ${this.redirectUri}, and scopes: ${this.outlookScopes.join(', ')}`,
+    );
+
+    const authUrl = await this.msalClient.getAuthCodeUrl({
+      scopes: this.outlookScopes,
+      redirectUri: this.redirectUri,
+      state,
+      prompt: 'consent', // Force consent screen to show new scopes
+    });
+
+    return {
+      authUrl,
+      state: randomToken, // Return only the token part to client
+      scopes: this.outlookScopes,
+    };
+  }
+
+  /**
+   * Get required scopes for integration type
+   * Using incremental consent - these are separate from auth scopes
+   */
+  private getRequiredScopes(type: IntegrationType): string[] {
+    switch (type) {
+      case IntegrationType.MS_OUTLOOK:
+        return [
+          // Email scopes
+          'Mail.Read',
+          'Mail.ReadWrite',
+          'Mail.Send',
+          // Calendar scopes
+          'Calendars.Read',
+          'Calendars.ReadWrite',
+          // Required for refresh token
+          'offline_access',
+        ];
+      default:
+        return [];
+    }
+  }
+
+  /**
+   * Check if user has active Outlook integration
+   */
+  async hasOutlookIntegration(userId: string): Promise<boolean> {
+    const integration = await this.db.query.integrations.findFirst({
+      where: and(
+        eq(integrations.userId, userId),
+        eq(integrations.type, IntegrationType.MS_OUTLOOK),
+        eq(integrations.status, IntegrationStatus.CONNECTED),
+        isNull(integrations.deletedAt),
+      ),
+    });
+
+    return !!integration;
+  }
+
+  /**
+   * Handle integration callback
+   * Decodes user and tenant info from state parameter
+   */
+  async handleIntegrationCallback(code: string, state: string): Promise<IntegrationDto> {
+    // Decode state to extract user, tenant, and integration type
+    let stateData: { type: IntegrationType; userId: string; tenantId: string; token: string; timestamp: number };
+    try {
+      // Decode URL encoding (%3d → =, etc.)
+      const decodedState = decodeURIComponent(state);
+
+      stateData = JSON.parse(Buffer.from(decodedState, 'base64').toString()) as typeof stateData;
+    } catch {
+      throw new BadRequestException('Invalid state parameter');
+    }
+
+    // Validate state timestamp (10 minutes expiry)
+    const stateAge = Date.now() - stateData.timestamp;
+    if (stateAge > 10 * 60 * 1000) {
+      throw new BadRequestException('State expired. Please try again.');
+    }
+
+    const { type: integrationType, userId, tenantId } = stateData;
+
+    try {
+      // Exchange code for tokens with integration scopes
+      const tokenResponse: AuthenticationResult = await this.msalClient.acquireTokenByCode({
+        code,
+        scopes: this.outlookScopes,
+        redirectUri: this.redirectUri,
+      });
+
+      if (!tokenResponse) {
+        throw new UnauthorizedException('Failed to acquire tokens');
+      }
+
+      // Get the serialized token cache from MSAL
+      const serializedTokenCache = this.msalClient.getTokenCache().serialize();
+
+      // Log token acquisition
+      this.logger.debug(`Acquired '${integrationType}' token for user ${userId}`);
+      this.logger.debug(tokenResponse);
+
+      // Test the integration by making a Graph API call
+      await this.testIntegration(tokenResponse.accessToken, integrationType);
+
+      const status = tokenResponse.accessToken ? IntegrationStatus.CONNECTED : IntegrationStatus.REVOKED;
+      const scopes = tokenResponse.scopes || this.outlookScopes;
+
+      // Store integration record
+      const [integration] = await this.db
+        .insert(integrations)
+        .values({
+          tenantId,
+          userId,
+          type: integrationType,
+          status,
+          scopes,
+          lastSyncAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: [integrations.userId, integrations.type],
+          set: {
+            status,
+            scopes: this.outlookScopes,
+            lastSyncAt: new Date(),
+            updatedAt: new Date(),
+          },
+        })
+        .returning();
+
+      // Store Microsoft tokens
+      await this.storeToken(userId, tokenResponse, serializedTokenCache, this.outlookScopes);
+
+      // Create default Graph subscriptions for webhooks
+      await this.createDefaultSubscriptions(userId, tenantId);
+
+      return {
+        id: integration.id,
+        userId: integration.userId,
+        type: integration.type as IntegrationType,
+        status: integration.status as IntegrationStatus,
+        scopes: integration.scopes,
+        lastSyncAt: integration.lastSyncAt,
+        createdAt: integration.createdAt,
+        updatedAt: integration.updatedAt,
+      };
+    } catch (error) {
+      this.logger.error('Integration callback failed', error);
+      this.logger.debug(error);
+      if (error instanceof UnauthorizedException || error instanceof BadRequestException) {
+        throw error; // pass through
+      }
+      throw new BadRequestException('Integration setup failed');
+    }
+  }
+
+  /**
+   * Test integration by making a simple Graph API call
+   */
+  private async testIntegration(accessToken: string, type: IntegrationType): Promise<void> {
+    const graphClient = Client.init({
+      authProvider: (done) => {
+        done(null, accessToken);
+      },
+    });
+
+    this.logger.debug(
+      `Testing Graph API with access token ${accessToken.substring(0, 20)}... for integration type ${type}`,
+    );
+
+    try {
+      // Verify token works against Graph by calling /me
+      await graphClient.api('/me').get();
+    } catch (error) {
+      const status = error?.statusCode ?? error?.status ?? 'unknown';
+      const body = error?.body ?? error?.responseBody ?? error?.message;
+      this.logger.error(`Graph /me check failed with status ${status} and body: ${body}`);
+      // Provide actionable error for debugging
+      throw new UnauthorizedException(`Graph token validation failed (${status})`);
+    }
+
+    if (type === IntegrationType.MS_OUTLOOK) {
+      try {
+        // Check mail access - catch and log details
+        await graphClient.api('/me/messages').select('subject').get();
+      } catch (error) {
+        const status = error?.statusCode ?? error?.status ?? 'unknown';
+        const body = error?.body ?? error?.responseBody ?? error?.message;
+        this.logger.error(`Graph mail access test failed with status ${status} and body: ${body}`);
+        this.logger.debug(error);
+        if (status === 401) {
+          throw new UnauthorizedException('Missing/insufficient mail permissions for integration (Mail.Read required)');
+        }
+        throw new BadRequestException('Mail access test failed');
+      }
+
+      try {
+        // Check calendar access
+        await graphClient.api('/me/calendars').get();
+      } catch (error) {
+        const status = error?.statusCode ?? error?.status ?? 'unknown';
+        const body = error?.body ?? error?.responseBody ?? error?.message;
+        this.logger.error(`Graph calendar access test failed with status ${status} and body: ${body}`);
+        if (status === 401) {
+          throw new UnauthorizedException(
+            'Missing/insufficient calendar permissions for integration (Calendars.Read required)',
+          );
+        }
+        throw new BadRequestException('Calendar access test failed');
+      }
+
+      this.logger.debug('Graph mail and calendar access tests passed');
+    }
+  }
+
+  /**
+   * Get integration status
+   */
+  async getIntegrationStatus(userId: string, type: IntegrationType): Promise<IntegrationStatusDto> {
+    const integration = await this.db.query.integrations.findFirst({
+      where: and(eq(integrations.userId, userId), eq(integrations.type, type), isNull(integrations.deletedAt)),
+    });
+
+    if (!integration) {
+      return {
+        connected: false,
+        lastSyncAt: null,
+        error: null,
+        scopes: [],
+      };
+    }
+
+    return {
+      connected: integration.status === IntegrationStatus.CONNECTED,
+      lastSyncAt: integration.lastSyncAt,
+      error: integration.status === IntegrationStatus.REVOKED ? 'Integration revoked' : null,
+      scopes: integration.scopes,
+    };
+  }
+
+  /**
+   * Disconnect integration
+   */
+  async disconnectIntegration(userId: string, type: IntegrationType): Promise<void> {
+    await this.db
+      .update(integrations)
+      .set({
+        status: IntegrationStatus.REVOKED,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(integrations.userId, userId), eq(integrations.type, type)));
+  }
+
+  /**
+   * Create Graph API subscription for webhooks
+   */
+  async createGraphSubscription(
+    userId: string,
+    subscriptionDto: CreateGraphSubscriptionDto,
+  ): Promise<GraphSubscriptionDto> {
+    // Get access token for user
+    const accessToken = await this.tokenService.getAccessTokenForUser(userId);
+
+    const graphClient = Client.init({
+      authProvider: (done) => {
+        done(null, accessToken);
+      },
+    });
+
+    const clientState = CryptoUtil.generateRandomToken();
+    const expirationDateTime = new Date();
+    expirationDateTime.setMinutes(expirationDateTime.getMinutes() + (subscriptionDto.expirationMinutes || 4230));
+
+    try {
+      const subscription = (await graphClient.api('/subscriptions').post({
+        changeType: 'created,updated,deleted',
+        notificationUrl: subscriptionDto.notificationUrl,
+        resource: subscriptionDto.resource,
+        expirationDateTime: expirationDateTime.toISOString(),
+        clientState,
+      })) as { id: string };
+
+      // Store subscription record
+      const [msSubscription] = await this.db
+        .insert(msSubscriptions)
+        .values({
+          userId,
+          resource: subscriptionDto.resource,
+          subscriptionId: subscription.id,
+          clientState,
+          expiresAt: expirationDateTime,
+          status: 'active',
+        })
+        .returning();
+
+      return {
+        id: msSubscription.id,
+        userId: msSubscription.userId,
+        resource: msSubscription.resource,
+        subscriptionId: msSubscription.subscriptionId,
+        clientState: msSubscription.clientState,
+        expiresAt: msSubscription.expiresAt,
+        status: msSubscription.status,
+        createdAt: msSubscription.createdAt,
+      };
+    } catch (error) {
+      this.logger.error('Failed to create Graph subscription', error);
+      throw new BadRequestException('Failed to create webhook subscription');
+    }
+  }
+
+  /**
+   * Stores the microsoft token information for a user.
+   * @param userId
+   * @param tokenResponse
+   */
+  private async storeToken(
+    userId: string,
+    tokenResponse: AuthenticationResult,
+    serializedTokenCache: string,
+    defaultScopes: string[] = [],
+  ): Promise<void> {
+    if (tokenResponse.account?.homeAccountId) {
+      await this.tokenService.store(
+        userId,
+        tokenResponse.account.homeAccountId,
+        serializedTokenCache,
+        tokenResponse.scopes ?? defaultScopes,
+        tokenResponse.expiresOn ?? new Date(Date.now() + 3600 * 1000),
+      );
+    }
+  }
+
+  /**
+   * Create default Graph subscriptions after integration
+   * Auto-subscribes to mail and calendar notifications
+   */
+  async createDefaultSubscriptions(userId: string, tenantId: string): Promise<void> {
+    // Use backend URL for webhooks (Microsoft posts directly to backend)
+    const backendUrl = this.configService.get<string>('BACKEND_URL') || this.configService.get<string>('API_URL');
+    if (!backendUrl) {
+      this.logger.warn('BACKEND_URL not configured - skipping webhook subscriptions');
+      return;
+    }
+
+    const notificationUrl = `${backendUrl}/integrations/outlook/webhook`;
+
+    try {
+      // Create email subscription
+      await this.createGraphSubscription(userId, {
+        resource: '/me/messages',
+        notificationUrl,
+        expirationMinutes: 4230, // 3 days (max for mail)
+      });
+
+      // Create calendar subscription
+      await this.createGraphSubscription(userId, {
+        resource: '/me/events',
+        notificationUrl,
+        expirationMinutes: 4230,
+      });
+
+      this.logger.log(`Created default Graph subscriptions for user ${userId}`);
+    } catch (error) {
+      this.logger.error('Failed to create default subscriptions', error);
+      // Don't throw - integration can still work without webhooks
+    }
+  }
+
+  /**
+   * Renew Graph subscription before expiry
+   */
+  async renewSubscription(subscriptionId: string): Promise<void> {
+    try {
+      const subscription = await this.db.query.msSubscriptions.findFirst({
+        where: eq(msSubscriptions.subscriptionId, subscriptionId),
+      });
+
+      if (!subscription) {
+        this.logger.warn(`Subscription ${subscriptionId} not found`);
+        return;
+      }
+
+      const accessToken = await this.tokenService.getAccessTokenForUser(subscription.userId);
+      const graphClient = Client.init({
+        authProvider: (done) => {
+          done(null, accessToken);
+        },
+      });
+
+      // Extend expiration by 3 days
+      const newExpirationDateTime = new Date();
+      newExpirationDateTime.setMinutes(newExpirationDateTime.getMinutes() + 4230);
+
+      await graphClient.api(`/subscriptions/${subscriptionId}`).patch({
+        expirationDateTime: newExpirationDateTime.toISOString(),
+      });
+
+      // Update database
+      await this.db
+        .update(msSubscriptions)
+        .set({
+          expiresAt: newExpirationDateTime,
+          updatedAt: new Date(),
+        })
+        .where(eq(msSubscriptions.subscriptionId, subscriptionId));
+
+      this.logger.log(`Renewed subscription ${subscriptionId}`);
+    } catch (error) {
+      this.logger.error(`Failed to renew subscription ${subscriptionId}`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Validate webhook notification clientState
+   */
+  async validateWebhookNotification(clientState: string): Promise<{ userId: string; subscriptionId: string } | null> {
+    const subscription = await this.db.query.msSubscriptions.findFirst({
+      where: and(eq(msSubscriptions.clientState, clientState), eq(msSubscriptions.status, 'active')),
+    });
+
+    if (!subscription) {
+      this.logger.warn(`Invalid clientState: ${clientState}`);
+      return null;
+    }
+
+    return {
+      userId: subscription.userId,
+      subscriptionId: subscription.subscriptionId,
+    };
+  }
+}

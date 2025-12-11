@@ -1,0 +1,173 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotEmpty, IsUUID, IsDateString } from 'class-validator';
+
+/**
+ * DTO for updating task duration in gantt chart
+ */
+export class UpdateGanttTaskDurationDto {
+  @ApiProperty({
+    description: 'Start time of the task',
+    example: '2024-01-15T09:00:00Z',
+  })
+  @IsDateString()
+  @IsNotEmpty()
+  startTime: string;
+
+  @ApiProperty({
+    description: 'End time of the task',
+    example: '2024-01-20T17:00:00Z',
+  })
+  @IsDateString()
+  @IsNotEmpty()
+  endTime: string;
+}
+
+/**
+ * DTO for gantt task response with enriched data
+ */
+export class GanttTaskResponseDto {
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  taskId: string;
+
+  @ApiProperty({ example: 'Design UI' })
+  name: string;
+
+  @ApiProperty({ example: 'In Progress' })
+  status: string;
+
+  @ApiProperty({ example: '#3498db' })
+  color: string;
+
+  @ApiProperty({ example: '2024-01-15T09:00:00Z' })
+  startTime: Date;
+
+  @ApiProperty({ example: '2024-01-20T17:00:00Z' })
+  endTime: Date;
+}
+
+/**
+ * DTO for creating a gantt label event
+ */
+export class CreateGanttLabelEventDto {
+  @ApiProperty({
+    description: 'Label ID',
+    example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+  })
+  @IsUUID()
+  @IsNotEmpty()
+  labelId: string;
+
+  @ApiProperty({
+    description: 'Start time of the label event',
+    example: '2024-01-15T09:00:00Z',
+  })
+  @IsDateString()
+  @IsNotEmpty()
+  activeFrom: string;
+
+  @ApiProperty({
+    description: 'End time of the label event',
+    example: '2024-01-20T17:00:00Z',
+  })
+  @IsDateString()
+  @IsNotEmpty()
+  activeTo: string;
+}
+
+/**
+ * DTO for updating a gantt label event
+ */
+export class UpdateGanttLabelEventDto {
+  @ApiPropertyOptional({
+    description: 'Start time of the label event',
+    example: '2024-01-15T09:00:00Z',
+  })
+  @IsDateString()
+  @IsNotEmpty()
+  activeFrom?: string;
+
+  @ApiPropertyOptional({
+    description: 'End time of the label event',
+    example: '2024-01-20T17:00:00Z',
+  })
+  @IsDateString()
+  @IsNotEmpty()
+  activeTo?: string;
+}
+
+/**
+ * DTO for individual label event
+ */
+export class LabelEventDto {
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  eventId: string;
+
+  @ApiProperty({ example: '2024-01-15T09:00:00Z' })
+  activeFrom: Date;
+
+  @ApiProperty({ example: '2024-01-20T17:00:00Z' })
+  activeTo: Date;
+}
+
+/**
+ * DTO for gantt label with nested events
+ */
+export class GanttLabelResponseDto {
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  labelId: string;
+
+  @ApiProperty({ example: 'Budget Issue' })
+  name: string;
+
+  @ApiProperty({ example: '#EF4444' })
+  color: string;
+
+  @ApiProperty({ example: null, nullable: true })
+  icon: string | null;
+
+  @ApiProperty({ type: [LabelEventDto], description: 'Array of label events' })
+  events: LabelEventDto[];
+}
+
+/**
+ * DTO for complete gantt chart data
+ */
+export class GanttChartResponseDto {
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  projectId: string;
+
+  @ApiProperty({ type: [GanttTaskResponseDto], description: 'All tasks with their timeline and status data' })
+  tasks: GanttTaskResponseDto[];
+
+  @ApiProperty({ type: [GanttLabelResponseDto], description: 'All labels with their events grouped' })
+  labels: GanttLabelResponseDto[];
+}
+
+/**
+ * DTO for single label event response (for CRUD operations)
+ */
+export class GanttLabelEventResponseDto {
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  id: string;
+
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  projectId: string;
+
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  labelId: string;
+
+  @ApiProperty({ example: '2024-01-15T09:00:00Z' })
+  activeFrom: Date;
+
+  @ApiProperty({ example: '2024-01-20T17:00:00Z' })
+  activeTo: Date;
+
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  createdBy: string;
+
+  @ApiProperty({ example: '2024-01-10T10:00:00Z' })
+  createdAt: Date;
+
+  @ApiProperty({ example: '2024-01-10T10:00:00Z' })
+  updatedAt: Date;
+}

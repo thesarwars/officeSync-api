@@ -1,0 +1,476 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+  HttpCode,
+  HttpStatus,
+  ParseUUIDPipe,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
+import { TaskService } from './task.service';
+import { CreateTaskDto, UpdateTaskDto, TaskResponseDto, LinkMessageDto, TaskEmailResponseDto } from './dto/task.dto';
+import { CurrentTenant, CurrentUser, type JwtPayload } from '../../common/decorators';
+import { ContentService } from '../content/content.service';
+import {
+  CreateCommentDto,
+  UpdateCommentDto,
+  CommentResponseDto,
+  CreateNoteDto,
+  UpdateNoteDto,
+  NoteResponseDto,
+  UploadFileDto,
+  FileResponseDto,
+} from '../content/dto/content.dto';
+
+/**
+ * Task Controller
+ * Handles HTTP requests for task management
+ * All endpoints are tenant-scoped via JWT token
+ */
+@ApiTags('Tasks')
+@ApiBearerAuth()
+@Controller('tasks')
+export class TaskController {
+  constructor(
+    private readonly service: TaskService,
+    private readonly contentService: ContentService,
+  ) {}
+
+  /**
+   * Create a new task
+   */
+  @Post()
+  @ApiOperation({
+    summary: 'Create a new task',
+    description: 'Create a new task within the current tenant. Task identifier will be auto-generated.',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Task created successfully',
+    type: TaskResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Invalid input' })
+  async create(
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() createDto: CreateTaskDto,
+  ): Promise<TaskResponseDto> {
+    return this.service.create(tenantId, user.id, createDto);
+  }
+
+  /**
+   * Get all tasks (optionally filtered by projectId)
+   */
+  @Get()
+  @ApiOperation({
+    summary: 'Get all tasks',
+    description: 'Retrieve all tasks for the current tenant, optionally filtered by project',
+  })
+  @ApiQuery({ name: 'projectId', required: false, description: 'Filter tasks by project UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Tasks retrieved successfully',
+    type: [TaskResponseDto],
+  })
+  async findAll(@CurrentTenant() tenantId: string, @Query('projectId') projectId?: string): Promise<TaskResponseDto[]> {
+    return this.service.findAll(tenantId, projectId);
+  }
+
+  /**
+   * Get a single task by ID
+   */
+  @Get(':id')
+  @ApiOperation({
+    summary: 'Get task by ID',
+    description: 'Retrieve a single task by its ID',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Task retrieved successfully',
+    type: TaskResponseDto,
+  })
+  @ApiResponse({ status: 404, description: 'Task not found' })
+  async findOne(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<TaskResponseDto> {
+    return this.service.findOne(tenantId, id);
+  }
+
+  /**
+   * Get all sub-tasks of a task
+   */
+  @Get(':id/subtasks')
+  @ApiOperation({
+    summary: 'Get sub-tasks',
+    description: 'Retrieve all sub-tasks of a parent task',
+  })
+  @ApiParam({ name: 'id', description: 'Parent task UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Sub-tasks retrieved successfully',
+    type: [TaskResponseDto],
+  })
+  @ApiResponse({ status: 404, description: 'Parent task not found' })
+  async findSubTasks(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<TaskResponseDto[]> {
+    return this.service.findSubTasks(tenantId, id);
+  }
+
+  /**
+   * Update a task
+   */
+  @Patch(':id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Update a task',
+    description: 'Update task information',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Task updated successfully',
+    type: TaskResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Invalid input' })
+  @ApiResponse({ status: 404, description: 'Task not found' })
+  async update(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() updateDto: UpdateTaskDto,
+  ): Promise<TaskResponseDto> {
+    return this.service.update(tenantId, id, updateDto);
+  }
+
+  /**
+   * Delete a task (soft delete)
+   */
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Delete a task',
+    description: 'Soft delete a task. Cannot delete tasks with sub-tasks.',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 204,
+    description: 'Task deleted successfully',
+  })
+  @ApiResponse({ status: 400, description: 'Task has sub-tasks' })
+  @ApiResponse({ status: 404, description: 'Task not found' })
+  async remove(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
+    return this.service.remove(tenantId, id);
+  }
+
+  /**
+   * Link an email message to a task
+   */
+  @Post(':id/messages/:messageId')
+  @ApiOperation({
+    summary: 'Link email message to task',
+    description: 'Link an email message to a task',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiParam({ name: 'messageId', description: 'Email message ID from Microsoft Graph' })
+  @ApiResponse({
+    status: 201,
+    description: 'Message linked successfully',
+    type: TaskEmailResponseDto,
+  })
+  @ApiResponse({ status: 404, description: 'Task not found' })
+  @ApiResponse({ status: 409, description: 'Message already linked to this task' })
+  async linkMessage(
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('messageId') messageId: string,
+    @Body() linkDto: LinkMessageDto,
+  ): Promise<TaskEmailResponseDto> {
+    return this.service.linkMessage(tenantId, id, user.id, {
+      ...linkDto,
+      messageId,
+    });
+  }
+
+  /**
+   * Get all linked messages for a task
+   */
+  @Get(':id/messages')
+  @ApiOperation({
+    summary: 'Get linked messages',
+    description: 'Retrieve all email messages linked to a task',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Linked messages retrieved successfully',
+    type: [TaskEmailResponseDto],
+  })
+  @ApiResponse({ status: 404, description: 'Task not found' })
+  async getLinkedMessages(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<TaskEmailResponseDto[]> {
+    return this.service.getLinkedMessages(tenantId, id);
+  }
+
+  /**
+   * Unlink an email message from a task
+   */
+  @Delete(':id/messages/:messageId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Unlink email message from task',
+    description: 'Remove the link between an email message and a task',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiParam({ name: 'messageId', description: 'Email message ID' })
+  @ApiResponse({
+    status: 204,
+    description: 'Message unlinked successfully',
+  })
+  @ApiResponse({ status: 404, description: 'Task or message link not found' })
+  async unlinkMessage(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('messageId') messageId: string,
+  ): Promise<void> {
+    return this.service.unlinkMessage(tenantId, id, messageId);
+  }
+
+  // ============================================================
+  // Comments
+  // ============================================================
+
+  /**
+   * Get all comments for a task
+   */
+  @Get(':id/comments')
+  @ApiOperation({
+    summary: 'Get task comments',
+    description: 'Retrieve all comments for a task',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Comments retrieved successfully',
+    type: [CommentResponseDto],
+  })
+  async getComments(@Param('id', ParseUUIDPipe) id: string): Promise<CommentResponseDto[]> {
+    return this.contentService.getComments('task', id);
+  }
+
+  /**
+   * Create a comment on a task
+   */
+  @Post(':id/comments')
+  @ApiOperation({
+    summary: 'Create task comment',
+    description: 'Add a comment to a task',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 201,
+    description: 'Comment created successfully',
+    type: CommentResponseDto,
+  })
+  async createComment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() createDto: CreateCommentDto,
+  ): Promise<CommentResponseDto> {
+    return this.contentService.createComment('task', id, user.id, createDto);
+  }
+
+  /**
+   * Update a comment
+   */
+  @Patch(':id/comments/:commentId')
+  @ApiOperation({
+    summary: 'Update comment',
+    description: 'Update a task comment',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiParam({ name: 'commentId', description: 'Comment UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Comment updated successfully',
+    type: CommentResponseDto,
+  })
+  async updateComment(
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() updateDto: UpdateCommentDto,
+  ): Promise<CommentResponseDto> {
+    return this.contentService.updateComment(commentId, user.id, updateDto);
+  }
+
+  /**
+   * Delete a comment
+   */
+  @Delete(':id/comments/:commentId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Delete comment',
+    description: 'Delete a task comment',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiParam({ name: 'commentId', description: 'Comment UUID' })
+  @ApiResponse({ status: 204, description: 'Comment deleted successfully' })
+  async deleteComment(
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+    @CurrentUser() user: JwtPayload,
+  ): Promise<void> {
+    return this.contentService.deleteComment(commentId, user.id);
+  }
+
+  // ============================================================
+  // Notes
+  // ============================================================
+
+  /**
+   * Get all notes for a task
+   */
+  @Get(':id/notes')
+  @ApiOperation({
+    summary: 'Get task notes',
+    description: 'Retrieve all notes for a task',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Notes retrieved successfully',
+    type: [NoteResponseDto],
+  })
+  async getNotes(@Param('id', ParseUUIDPipe) id: string): Promise<NoteResponseDto[]> {
+    return this.contentService.getNotes('task', id);
+  }
+
+  /**
+   * Create a note on a task
+   */
+  @Post(':id/notes')
+  @ApiOperation({
+    summary: 'Create task note',
+    description: 'Add a note to a task',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 201,
+    description: 'Note created successfully',
+    type: NoteResponseDto,
+  })
+  async createNote(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() createDto: CreateNoteDto,
+  ): Promise<NoteResponseDto> {
+    return this.contentService.createNote('task', id, user.id, createDto);
+  }
+
+  /**
+   * Update a note
+   */
+  @Patch(':id/notes/:noteId')
+  @ApiOperation({
+    summary: 'Update note',
+    description: 'Update a task note',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiParam({ name: 'noteId', description: 'Note UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Note updated successfully',
+    type: NoteResponseDto,
+  })
+  async updateNote(
+    @Param('noteId', ParseUUIDPipe) noteId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() updateDto: UpdateNoteDto,
+  ): Promise<NoteResponseDto> {
+    return this.contentService.updateNote(noteId, user.id, updateDto);
+  }
+
+  /**
+   * Delete a note
+   */
+  @Delete(':id/notes/:noteId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Delete note',
+    description: 'Delete a task note',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiParam({ name: 'noteId', description: 'Note UUID' })
+  @ApiResponse({ status: 204, description: 'Note deleted successfully' })
+  async deleteNote(@Param('noteId', ParseUUIDPipe) noteId: string, @CurrentUser() user: JwtPayload): Promise<void> {
+    return this.contentService.deleteNote(noteId, user.id);
+  }
+
+  // ============================================================
+  // Files
+  // ============================================================
+
+  /**
+   * Get all files for a task
+   */
+  @Get(':id/files')
+  @ApiOperation({
+    summary: 'Get task files',
+    description: 'Retrieve all files for a task',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Files retrieved successfully',
+    type: [FileResponseDto],
+  })
+  async getFiles(@Param('id', ParseUUIDPipe) id: string): Promise<FileResponseDto[]> {
+    return this.contentService.getFiles('task', id);
+  }
+
+  /**
+   * Upload a file to a task
+   */
+  @Post(':id/files')
+  @ApiOperation({
+    summary: 'Upload file',
+    description: 'Upload a file to a task',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 201,
+    description: 'File uploaded successfully',
+    type: FileResponseDto,
+  })
+  async uploadFile(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() uploadDto: UploadFileDto,
+  ): Promise<FileResponseDto> {
+    return this.contentService.uploadFile(tenantId, user.id, null, id, null, uploadDto);
+  }
+
+  /**
+   * Delete a file
+   */
+  @Delete(':id/files/:fileId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Delete file',
+    description: 'Delete a task file',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiParam({ name: 'fileId', description: 'File UUID' })
+  @ApiResponse({ status: 204, description: 'File deleted successfully' })
+  async deleteFile(@Param('fileId', ParseUUIDPipe) fileId: string, @CurrentUser() user: JwtPayload): Promise<void> {
+    return this.contentService.deleteFile(fileId, user.id);
+  }
+}

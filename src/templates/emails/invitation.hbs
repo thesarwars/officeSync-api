@@ -1,0 +1,30 @@
+<h2>You've been invited!</h2>
+
+<p>Hi there,</p>
+
+<p><strong>{{inviterName}}</strong> has invited you to join <strong>{{tenantName}}</strong> on OfficeSync.</p>
+
+<div class="info-box">
+  <p><strong>Your Role:</strong> {{tenantRole}}</p>
+  {{#if hasTeam}}
+  <p><strong>Team:</strong> {{teamName}}</p>
+  {{/if}}
+  <p><strong>Invitation Expires:</strong> {{expiresAt}}</p>
+</div>
+
+<p>Click the button below to accept this invitation and get started:</p>
+
+<div style="text-align: center;">
+  <a href="{{invitationUrl}}" class="button">Accept Invitation</a>
+</div>
+
+<div class="divider"></div>
+
+<p style="font-size: 14px; color: #6b7280;">
+  If the button doesn't work, copy and paste this link into your browser:<br>
+  <a href="{{invitationUrl}}" style="color: #667eea; word-break: break-all;">{{invitationUrl}}</a>
+</p>
+
+<p style="font-size: 14px; color: #6b7280; margin-top: 30px;">
+  If you weren't expecting this invitation, you can safely ignore this email.
+</p>

@@ -1,0 +1,366 @@
+import { Injectable, Inject, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { eq, and, isNull } from 'drizzle-orm';
+import { DRIZZLE_CLIENT } from '../../core/db';
+import type { Database } from '../../core/db';
+import { Logger } from 'nestjs-pino';
+import { users, userPreferences, User, UserPreferences, InsertUser } from './schema/user.schema';
+import { UpdateUserDto, UpdateUserPreferencesDto, UserRole } from './dto/user.dto';
+
+/**
+ * User Service
+ * Handles all user-related business logic
+ * All queries are tenant-scoped
+ */
+@Injectable()
+export class UserService {
+  constructor(
+    @Inject(DRIZZLE_CLIENT) private readonly db: Database,
+    private readonly logger: Logger,
+  ) {}
+
+  /**
+   * Get user by ID (tenant-scoped)
+   */
+  async findById(userId: string, tenantId: string): Promise<User | null> {
+    this.logger.log(`Finding user by ID: ${userId} in tenant: ${tenantId}`);
+
+    const [user] = await this.db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId), isNull(users.deletedAt)))
+      .limit(1);
+
+    return user || null;
+  }
+
+  /**
+   * Get user by ID or throw NotFoundException
+   */
+  async findByIdOrFail(userId: string, tenantId: string): Promise<User> {
+    const user = await this.findById(userId, tenantId);
+
+    if (!user) {
+      throw new NotFoundException(`User with ID ${userId} not found`);
+    }
+
+    return user;
+  }
+
+  /**
+   * Get all members in tenant
+   */
+  async findAll(tenantId: string): Promise<User[]> {
+    this.logger.log(`Finding all users in tenant: ${tenantId}`);
+
+    return this.db
+      .select()
+      .from(users)
+      .where(and(eq(users.tenantId, tenantId), isNull(users.deletedAt)));
+  }
+
+  /**
+   * Get user with preferences
+   */
+  async findWithPreferences(
+    userId: string,
+    tenantId: string,
+  ): Promise<{
+    user: User;
+    preferences: UserPreferences | null;
+  }> {
+    this.logger.log(`Finding user with preferences: ${userId} in tenant: ${tenantId}`);
+
+    const user = await this.findByIdOrFail(userId, tenantId);
+
+    const [preferences] = await this.db
+      .select()
+      .from(userPreferences)
+      .where(and(eq(userPreferences.userId, userId), isNull(userPreferences.deletedAt)))
+      .limit(1);
+
+    return {
+      user,
+      preferences: preferences || null,
+    };
+  }
+
+  /**
+   * Update user information
+   * Role updates require admin/owner permissions (enforced by controller)
+   */
+  async update(
+    userId: string,
+    tenantId: string,
+    updateDto: UpdateUserDto,
+    currentUserRole: 'owner' | 'admin' | 'manager' | 'member',
+  ): Promise<User> {
+    this.logger.log(`Updating user: ${userId} in tenant: ${tenantId}`);
+
+    // Verify user exists
+    await this.findByIdOrFail(userId, tenantId);
+
+    // Check if trying to update role without proper permissions
+    if (updateDto.role && currentUserRole !== UserRole.OWNER && currentUserRole !== UserRole.ADMIN) {
+      throw new ForbiddenException('Only admins and owners can change user roles');
+    }
+
+    const [updatedUser] = await this.db
+      .update(users)
+      .set({
+        ...updateDto,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)))
+      .returning();
+
+    if (!updatedUser) {
+      throw new BadRequestException('Failed to update user');
+    }
+
+    this.logger.log(`User updated successfully: ${userId}`);
+    return updatedUser;
+  }
+
+  /**
+   * Update last seen timestamp
+   */
+  async updateLastSeen(userId: string, tenantId: string): Promise<void> {
+    this.logger.log(`Updating last seen for user: ${userId}`);
+
+    await this.db
+      .update(users)
+      .set({ lastSeenAt: new Date() })
+      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)));
+  }
+
+  /**
+   * Update user avatar URL
+   */
+  async updateAvatar(userId: string, tenantId: string, avatarUrl: string): Promise<void> {
+    this.logger.log(`Updating avatar for user: ${userId}`);
+
+    await this.db
+      .update(users)
+      .set({ avatarUrl, updatedAt: new Date() })
+      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)));
+  }
+
+  /**
+   * Get user preferences (creates default if not exists)
+   */
+  async getPreferences(userId: string, tenantId: string): Promise<UserPreferences> {
+    this.logger.log(`Getting preferences for user: ${userId}`);
+
+    // Verify user exists
+    await this.findByIdOrFail(userId, tenantId);
+
+    const [preferences] = await this.db
+      .select()
+      .from(userPreferences)
+      .where(and(eq(userPreferences.userId, userId), isNull(userPreferences.deletedAt)))
+      .limit(1);
+
+    // Create default preferences if they don't exist
+    if (!preferences) {
+      return this.createDefaultPreferences(userId);
+    }
+
+    return preferences;
+  }
+
+  /**
+   * Create default user preferences
+   */
+  private async createDefaultPreferences(userId: string): Promise<UserPreferences> {
+    this.logger.log(`Creating default preferences for user: ${userId}`);
+
+    const defaultNotifications = {
+      email: true,
+      push: true,
+      mentions: true,
+      tasks: true,
+      calendar: true,
+      reminders: true,
+    };
+
+    const defaultUISettings = {
+      theme: 'system' as const,
+      language: 'en',
+      dateFormat: 'MM/DD/YYYY',
+      timeFormat: '12h' as const,
+    };
+
+    const [newPreferences] = await this.db
+      .insert(userPreferences)
+      .values({
+        userId,
+        timezone: 'UTC',
+        notifications: defaultNotifications,
+        uiSettings: defaultUISettings,
+      })
+      .returning();
+
+    return newPreferences;
+  }
+
+  /**
+   * Update user preferences
+   */
+  async updatePreferences(
+    userId: string,
+    tenantId: string,
+    updateDto: UpdateUserPreferencesDto,
+  ): Promise<UserPreferences> {
+    this.logger.log(`Updating preferences for user: ${userId}`);
+
+    // Ensure user exists and preferences exist
+    await this.findByIdOrFail(userId, tenantId);
+    const existingPreferences = await this.getPreferences(userId, tenantId);
+
+    const [updatedPreferences] = await this.db
+      .update(userPreferences)
+      .set({
+        ...updateDto,
+        updatedAt: new Date(),
+      })
+      .where(eq(userPreferences.id, existingPreferences.id))
+      .returning();
+
+    if (!updatedPreferences) {
+      throw new BadRequestException('Failed to update user preferences');
+    }
+
+    this.logger.log(`Preferences updated successfully for user: ${userId}`);
+    return updatedPreferences;
+  }
+
+  /**
+   * Soft delete user
+   * (Admin only - typically used for removing team members)
+   */
+  async softDelete(userId: string, tenantId: string): Promise<void> {
+    this.logger.log(`Soft deleting user: ${userId} in tenant: ${tenantId}`);
+
+    await this.findByIdOrFail(userId, tenantId);
+
+    await this.db
+      .update(users)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)));
+
+    this.logger.log(`User soft deleted: ${userId}`);
+  }
+
+  /**
+   * Check if user has specific role
+   */
+  async hasRole(userId: string, tenantId: string, role: UserRole): Promise<boolean> {
+    const user = await this.findByIdOrFail(userId, tenantId);
+    return user.role === role;
+  }
+
+  /**
+   * Check if user is admin or owner
+   */
+  async isAdminOrOwner(userId: string, tenantId: string): Promise<boolean> {
+    const user = await this.findByIdOrFail(userId, tenantId);
+    return user.role === UserRole.ADMIN || user.role === UserRole.OWNER;
+  }
+
+  // ==================== AUTH-SPECIFIC METHODS ====================
+
+  /**
+   * Get user's current tenant ID (system-wide, not tenant-scoped)
+   * Used by decorators when JWT token has stale tenant info
+   * Returns only the tenant ID or null
+   */
+  async getUserTenantId(userId: string): Promise<string | null> {
+    this.logger.log(`Getting tenant ID for user: ${userId}`);
+
+    const user = await this.db.query.users.findFirst({
+      where: and(eq(users.id, userId), isNull(users.deletedAt)),
+      columns: {
+        tenantId: true,
+      },
+    });
+
+    return user?.tenantId || null;
+  }
+
+  /**
+   * Find user by Microsoft User ID (system-wide, not tenant-scoped)
+   * Used during authentication to check if user exists
+   * Returns user with tenant relation
+   */
+  async findByMsUserId(msUserId: string): Promise<(User & { tenant?: any }) | null> {
+    this.logger.log(`Finding user by MS User ID: ${msUserId}`);
+
+    const user = await this.db.query.users.findFirst({
+      where: and(eq(users.msUserId, msUserId), isNull(users.deletedAt)),
+      with: {
+        tenant: true,
+      },
+    });
+
+    return user || null;
+  }
+
+  /**
+   * Find user by email (system-wide, not tenant-scoped)
+   * Used during authentication to check if user exists
+   * Returns user with tenant relation
+   */
+  async findByEmail(email: string): Promise<(User & { tenant?: any }) | null> {
+    this.logger.log(`Finding user by email: ${email}`);
+
+    const user = await this.db.query.users.findFirst({
+      where: and(eq(users.email, email), isNull(users.deletedAt)),
+      with: {
+        tenant: true,
+      },
+    });
+
+    return user || null;
+  }
+
+  /**
+   * Create user from Microsoft profile (used during authentication)
+   * If tenantId is provided, user is linked to that tenant
+   * If tenantId is null, user is created without tenant (needs onboarding)
+   */
+  async createFromMsProfile(
+    msProfile: {
+      id: string;
+      displayName: string;
+      mail?: string | null;
+      userPrincipalName: string;
+      givenName?: string;
+      surname?: string;
+    },
+    tenantId: string | null = null,
+    role: UserRole = UserRole.OWNER,
+  ): Promise<User> {
+    const email = msProfile.mail || msProfile.userPrincipalName;
+
+    this.logger.log(`Creating user from MS profile: ${email}, tenantId: ${tenantId || 'none'}`);
+
+    const [newUser] = await this.db
+      .insert(users)
+      .values({
+        tenantId: tenantId || null,
+        msUserId: msProfile.id,
+        email,
+        displayName: msProfile.displayName,
+        role,
+        lastSeenAt: new Date(),
+      })
+      .returning();
+
+    if (!newUser) {
+      throw new BadRequestException('Failed to create user');
+    }
+
+    this.logger.log(`User created successfully: ${newUser.id}`);
+    return newUser;
+  }
+}

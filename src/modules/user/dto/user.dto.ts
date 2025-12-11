@@ -1,0 +1,206 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsString, IsOptional, IsEnum, IsUrl, IsObject, ValidateNested, IsBoolean } from 'class-validator';
+import { Type } from 'class-transformer';
+
+/**
+ * User role enum
+ */
+export enum UserRole {
+  OWNER = 'owner',
+  ADMIN = 'admin',
+  MANAGER = 'manager',
+  MEMBER = 'member',
+}
+
+/**
+ * Notification settings
+ */
+export class NotificationSettings {
+  @ApiProperty({ description: 'Email notifications enabled' })
+  @IsBoolean()
+  email: boolean;
+
+  @ApiProperty({ description: 'Push notifications enabled' })
+  @IsBoolean()
+  push: boolean;
+
+  @ApiProperty({ description: 'Mention notifications enabled' })
+  @IsBoolean()
+  mentions: boolean;
+
+  @ApiProperty({ description: 'Task notifications enabled' })
+  @IsBoolean()
+  tasks: boolean;
+
+  @ApiProperty({ description: 'Calendar notifications enabled' })
+  @IsBoolean()
+  calendar: boolean;
+
+  @ApiProperty({ description: 'Reminder notifications enabled' })
+  @IsBoolean()
+  reminders: boolean;
+}
+
+/**
+ * UI settings
+ */
+export class UISettings {
+  @ApiPropertyOptional({ description: 'UI theme', enum: ['light', 'dark', 'system'] })
+  @IsOptional()
+  @IsEnum(['light', 'dark', 'system'])
+  theme?: 'light' | 'dark' | 'system';
+
+  @ApiPropertyOptional({ description: 'Language code' })
+  @IsOptional()
+  @IsString()
+  language?: string;
+
+  @ApiPropertyOptional({ description: 'Date format' })
+  @IsOptional()
+  @IsString()
+  dateFormat?: string;
+
+  @ApiPropertyOptional({ description: 'Time format', enum: ['12h', '24h'] })
+  @IsOptional()
+  @IsEnum(['12h', '24h'])
+  timeFormat?: '12h' | '24h';
+}
+
+/**
+ * DTO for updating user information
+ */
+export class UpdateUserDto {
+  @ApiPropertyOptional({ description: 'Display name' })
+  @IsOptional()
+  @IsString()
+  displayName?: string;
+
+  @ApiPropertyOptional({ description: 'Avatar URL' })
+  @IsOptional()
+  @IsUrl()
+  avatarUrl?: string;
+
+  @ApiPropertyOptional({
+    description: 'User role (admin/owner only)',
+    enum: UserRole,
+  })
+  @IsOptional()
+  @IsEnum(UserRole)
+  role?: UserRole;
+}
+
+/**
+ * DTO for updating user preferences
+ */
+export class UpdateUserPreferencesDto {
+  @ApiPropertyOptional({ description: 'Timezone (e.g., America/New_York)' })
+  @IsOptional()
+  @IsString()
+  timezone?: string;
+
+  @ApiPropertyOptional({ description: 'Email signature' })
+  @IsOptional()
+  @IsString()
+  signature?: string;
+
+  @ApiPropertyOptional({
+    description: 'Notification settings',
+    type: NotificationSettings,
+  })
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => NotificationSettings)
+  notifications?: NotificationSettings;
+
+  @ApiPropertyOptional({
+    description: 'UI settings',
+    type: UISettings,
+  })
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => UISettings)
+  uiSettings?: UISettings;
+}
+
+/**
+ * Response DTO for user data
+ */
+export class UserResponseDto {
+  @ApiProperty({ description: 'User UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Tenant UUID', nullable: true })
+  tenantId: string | null;
+
+  @ApiProperty({ description: 'Microsoft user ID' })
+  msUserId: string;
+
+  @ApiProperty({ description: 'Email address' })
+  email: string;
+
+  @ApiProperty({ description: 'Display name' })
+  displayName: string;
+
+  @ApiPropertyOptional({ description: 'Avatar URL' })
+  avatarUrl?: string | null;
+
+  @ApiProperty({ description: 'User role', enum: UserRole })
+  role: 'owner' | 'admin' | 'manager' | 'member';
+
+  @ApiPropertyOptional({ description: 'Last seen timestamp' })
+  lastSeenAt?: Date | null;
+
+  @ApiProperty({ description: 'Creation timestamp' })
+  createdAt: Date;
+
+  @ApiProperty({ description: 'Last update timestamp' })
+  updatedAt: Date;
+}
+
+/**
+ * Response DTO for user preferences
+ */
+export class UserPreferencesResponseDto {
+  @ApiProperty({ description: 'Preference UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'User UUID' })
+  userId: string;
+
+  @ApiPropertyOptional({ description: 'Timezone' })
+  timezone?: string | null;
+
+  @ApiPropertyOptional({ description: 'Email signature' })
+  signature?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Notification settings',
+    type: NotificationSettings,
+  })
+  notifications?: NotificationSettings | null;
+
+  @ApiPropertyOptional({
+    description: 'UI settings',
+    type: UISettings,
+  })
+  uiSettings?: UISettings | null;
+
+  @ApiProperty({ description: 'Creation timestamp' })
+  createdAt: Date;
+
+  @ApiProperty({ description: 'Last update timestamp' })
+  updatedAt: Date;
+}
+
+/**
+ * Combined response DTO with user and preferences
+ */
+export class UserWithPreferencesResponseDto extends UserResponseDto {
+  @ApiPropertyOptional({
+    description: 'User preferences',
+    type: UserPreferencesResponseDto,
+  })
+  preferences?: UserPreferencesResponseDto;
+}

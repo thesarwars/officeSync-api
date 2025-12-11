@@ -1,0 +1,308 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsString, IsNotEmpty, IsUUID, IsOptional, IsArray, IsEnum, IsNumber, IsPositive } from 'class-validator';
+
+/**
+ * DTO for creating a comment
+ */
+export class CreateCommentDto {
+  @ApiProperty({
+    description: 'Comment body/content',
+    example: "This looks great! Let's proceed with this approach.",
+  })
+  @IsString()
+  @IsNotEmpty()
+  body: string;
+
+  @ApiPropertyOptional({
+    description: 'Parent comment ID for threaded replies',
+    example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+  })
+  @IsUUID()
+  @IsOptional()
+  parentId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Array of user IDs mentioned in the comment',
+    example: ['550e8400-e29b-41d4-a716-446655440000'],
+    type: [String],
+  })
+  @IsArray()
+  @IsUUID('4', { each: true })
+  @IsOptional()
+  mentions?: string[];
+}
+
+/**
+ * DTO for updating a comment
+ */
+export class UpdateCommentDto {
+  @ApiPropertyOptional({
+    description: 'Updated comment body',
+    example: "This looks great! Let's proceed with this updated approach.",
+  })
+  @IsString()
+  @IsNotEmpty()
+  @IsOptional()
+  body?: string;
+
+  @ApiPropertyOptional({
+    description: 'Array of user IDs mentioned in the comment',
+    example: ['550e8400-e29b-41d4-a716-446655440000'],
+    type: [String],
+  })
+  @IsArray()
+  @IsUUID('4', { each: true })
+  @IsOptional()
+  mentions?: string[];
+}
+
+/**
+ * DTO for comment response
+ */
+export class CommentResponseDto {
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  id: string;
+
+  @ApiProperty({ example: 'project' })
+  entityType: string;
+
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  entityId: string;
+
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  authorId: string;
+
+  @ApiPropertyOptional({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  parentId?: string | null;
+
+  @ApiProperty({ example: 'This looks great!' })
+  body: string;
+
+  @ApiProperty({ example: [], type: [String] })
+  mentions: string[];
+
+  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  createdAt: Date;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  updatedAt: Date;
+}
+
+/**
+ * DTO for creating a note
+ */
+export class CreateNoteDto {
+  @ApiProperty({
+    description: 'Note body/content',
+    example: 'Important: Remember to update the documentation after deployment.',
+  })
+  @IsString()
+  @IsNotEmpty()
+  body: string;
+}
+
+/**
+ * DTO for updating a note
+ */
+export class UpdateNoteDto {
+  @ApiPropertyOptional({
+    description: 'Updated note body',
+    example: 'Updated: Remember to update both the documentation and changelog.',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @IsOptional()
+  body?: string;
+}
+
+/**
+ * DTO for note response
+ */
+export class NoteResponseDto {
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  id: string;
+
+  @ApiPropertyOptional({ example: 'project' })
+  entityType?: string | null;
+
+  @ApiPropertyOptional({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  entityId?: string | null;
+
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  authorId: string;
+
+  @ApiProperty({ example: 'Important note content' })
+  body: string;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  createdAt: Date;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  updatedAt: Date;
+}
+
+/**
+ * DTO for uploading a file
+ */
+export class UploadFileDto {
+  @ApiProperty({
+    description: 'File URL from S3',
+    example: 'https://s3.amazonaws.com/bucket/file.pdf',
+  })
+  @IsString()
+  @IsNotEmpty()
+  url: string;
+
+  @ApiProperty({
+    description: 'S3 object key',
+    example: 'files/2024/01/file.pdf',
+  })
+  @IsString()
+  @IsNotEmpty()
+  key: string;
+
+  @ApiProperty({
+    description: 'S3 bucket name',
+    example: 'officesync-uploads',
+  })
+  @IsString()
+  @IsNotEmpty()
+  bucket: string;
+
+  @ApiProperty({
+    description: 'File size in bytes',
+    example: 1024000,
+  })
+  @IsNumber()
+  @IsPositive()
+  sizeBytes: number;
+
+  @ApiProperty({
+    description: 'MIME type',
+    example: 'application/pdf',
+  })
+  @IsString()
+  @IsNotEmpty()
+  mimeType: string;
+
+  @ApiProperty({
+    description: 'File source',
+    example: 'project',
+    enum: ['chat', 'project', 'task'],
+  })
+  @IsEnum(['chat', 'project', 'task'])
+  source: 'chat' | 'project' | 'task';
+}
+
+/**
+ * DTO for file response
+ */
+export class FileResponseDto {
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  id: string;
+
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  uploaderId: string;
+
+  @ApiProperty({ example: 'https://s3.amazonaws.com/bucket/file.pdf' })
+  url: string;
+
+  @ApiProperty({ example: 'files/2024/01/file.pdf' })
+  key: string;
+
+  @ApiProperty({ example: 'officesync-uploads' })
+  bucket: string;
+
+  @ApiProperty({ example: 1024000 })
+  sizeBytes: number;
+
+  @ApiProperty({ example: 'application/pdf' })
+  mimeType: string;
+
+  @ApiPropertyOptional({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  projectId?: string | null;
+
+  @ApiPropertyOptional({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  taskId?: string | null;
+
+  @ApiPropertyOptional({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  chatId?: string | null;
+
+  @ApiProperty({ example: 'project' })
+  source: string;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  createdAt: Date;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  updatedAt: Date;
+}
+
+/**
+ * DTO for creating a project update
+ */
+export class CreateProjectUpdateDto {
+  @ApiProperty({
+    description: 'Update type ID (from project_update_types table)',
+    example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+  })
+  @IsUUID()
+  @IsNotEmpty()
+  updateTypeId: string;
+
+  @ApiProperty({
+    description: 'Update body/description',
+    example: "We're on track and making great progress. All milestones met this week.",
+  })
+  @IsString()
+  @IsNotEmpty()
+  body: string;
+}
+
+/**
+ * DTO for updating a project update
+ */
+export class UpdateProjectUpdateDto {
+  @ApiPropertyOptional({
+    description: 'Update type ID (from project_update_types table)',
+    example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+  })
+  @IsUUID()
+  @IsOptional()
+  updateTypeId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Updated body/description',
+    example: "We're still on track but encountered a minor delay.",
+  })
+  @IsString()
+  @IsNotEmpty()
+  @IsOptional()
+  body?: string;
+}
+
+/**
+ * DTO for project update response
+ */
+export class ProjectUpdateResponseDto {
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  id: string;
+
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  projectId: string;
+
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  updateTypeId: string;
+
+  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  authorId: string;
+
+  @ApiProperty({ example: "We're on track and making great progress." })
+  body: string;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  createdAt: Date;
+
+  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  updatedAt: Date;
+}

@@ -1,0 +1,411 @@
+import {
+  Injectable,
+  Inject,
+  NotFoundException,
+  BadRequestException,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
+// import { Logger } from 'nestjs-pino';
+import { Client } from '@microsoft/microsoft-graph-client';
+import { eq, and, isNull } from 'drizzle-orm';
+import { DRIZZLE_CLIENT } from '../../core/db';
+import type { Database } from '../../core/db';
+import { IntegrationService } from '../integration/integration.service';
+import { projectEmails, taskEmails } from '../../schema';
+import {
+  EmailFolder,
+  EmailMessageDto,
+  EmailConversationDto,
+  EmailListResponseDto,
+  ListMessagesQueryDto,
+  SendEmailDto,
+  ReplyEmailDto,
+  ForwardEmailDto,
+  SetFollowUpDto,
+  MailFoldersDto,
+  EmailRecipientDto,
+} from './dto/email.dto';
+import { TokenProviderType, TokenService } from '../token/token.service';
+
+/**
+ * Email Service
+ * Handles Microsoft Outlook email operations via Graph API
+ */
+@Injectable()
+export class EmailService {
+  private readonly logger = new Logger(EmailService.name);
+
+  constructor(
+    @Inject(DRIZZLE_CLIENT) private db: Database,
+    private tokenService: TokenService,
+  ) {}
+
+  /**
+   * Get Graph API client for user
+   */
+  private async getGraphClient(userId: string): Promise<Client> {
+    try {
+      const accessToken = await this.tokenService.getAccessTokenForUser(userId, TokenProviderType.MICROSOFT);
+
+      if (!accessToken) {
+        throw new UnauthorizedException('Microsoft outlook integration not configured for user');
+      }
+
+      return Client.init({
+        authProvider: (done) => {
+          done(null, accessToken);
+        },
+      });
+    } catch (error: any) {
+      this.logger.error(`Failed to initialize Graph client: ${error.message}`, error.stack);
+      throw new BadRequestException('Failed to initialize Graph client');
+    }
+  }
+
+  /**
+   * List mail folders
+   */
+  async getMailFolders(userId: string): Promise<MailFoldersDto> {
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      const response = await graphClient
+        .api('/me/mailFolders')
+        .select('id,displayName,parentFolderId,childFolderCount,unreadItemCount,totalItemCount')
+        .get();
+
+      return {
+        folders: response.value || [],
+      };
+    } catch (error) {
+      this.logger.error('Failed to fetch mail folders', error);
+      throw new BadRequestException('Failed to fetch mail folders');
+    }
+  }
+
+  /**
+   * List messages with filters
+   */
+  async listMessages(userId: string, query: ListMessagesQueryDto): Promise<EmailListResponseDto> {
+    const graphClient = await this.getGraphClient(userId);
+    const folder = query.folder || EmailFolder.INBOX;
+
+    try {
+      const apiUrl = `/me/mailFolders/${folder}/messages`;
+      let request = graphClient
+        .api(apiUrl)
+        .select(
+          'id,conversationId,subject,from,toRecipients,ccRecipients,bccRecipients,' +
+            'bodyPreview,isRead,isDraft,hasAttachments,importance,receivedDateTime,sentDateTime,flag',
+        );
+
+      // Apply filters
+      if (query.unreadOnly) {
+        request = request.filter('isRead eq false');
+      }
+
+      if (query.filter) {
+        request = request.filter(query.filter);
+      }
+
+      if (query.search) {
+        request = request.search(`"${query.search}"`);
+      }
+
+      // Pagination
+      request = request.top(query.top || 50).skip(query.skip || 0);
+
+      const response = await request.get();
+
+      const messages: EmailMessageDto[] = (response.value || []).map((msg: any) => this.mapGraphMessageToDto(msg));
+
+      return {
+        messages,
+        totalCount: response['@odata.count'] || messages.length,
+        nextLink: response['@odata.nextLink'],
+      };
+    } catch (error: any) {
+      this.logger.error(`Failed to list messages: ${error.message}`, error.stack, 'EmailService');
+      this.logger.error(`Full error: ${JSON.stringify(error, null, 2)}`);
+      throw new BadRequestException(error.message || 'Failed to list messages');
+    }
+  }
+
+  /**
+   * Get single message by ID
+   */
+  async getMessage(userId: string, messageId: string): Promise<EmailMessageDto> {
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      const message = await graphClient
+        .api(`/me/messages/${messageId}`)
+        .select(
+          'id,conversationId,subject,from,toRecipients,ccRecipients,bccRecipients,' +
+            'body,bodyPreview,isRead,isDraft,hasAttachments,importance,receivedDateTime,sentDateTime,flag',
+        )
+        .expand('attachments')
+        .get();
+
+      return this.mapGraphMessageToDto(message, true);
+    } catch (error) {
+      this.logger.error('Failed to get message', error);
+      throw new NotFoundException('Message not found');
+    }
+  }
+
+  /**
+   * Get conversation by ID
+   */
+  async getConversation(userId: string, conversationId: string): Promise<EmailConversationDto> {
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      const encodedConvId = encodeURIComponent(conversationId);
+
+      // Get all messages in the conversation
+      const response = await graphClient
+        .api(`/me/messages`)
+        .filter(`conversationId eq '${encodedConvId}'`)
+        .select(
+          'id,conversationId,subject,from,toRecipients,ccRecipients,bccRecipients,' +
+            'body,bodyPreview,isRead,isDraft,hasAttachments,importance,receivedDateTime,sentDateTime',
+        )
+        // .orderby('receivedDateTime desc')
+        .get();
+
+      const messages: EmailMessageDto[] = (response.value || []).map((msg: any) =>
+        this.mapGraphMessageToDto(msg, true),
+      );
+
+      if (messages.length === 0) {
+        throw new NotFoundException('Conversation not found');
+      }
+
+      // Extract unique senders
+      const uniqueSenders = [...new Set(messages.map((msg) => msg.from.email))];
+
+      return {
+        id: conversationId,
+        topic: messages[0].subject,
+        messages,
+        hasAttachments: messages.some((msg) => msg.hasAttachments),
+        lastDeliveredDateTime: messages[0].receivedDateTime,
+        uniqueSenders,
+        preview: messages[0].bodyPreview,
+      };
+    } catch (error) {
+      this.logger.error('Failed to get conversation', error.stack);
+      throw new NotFoundException('Conversation not found');
+    }
+  }
+
+  /**
+   * Send new email
+   */
+  async sendEmail(userId: string, emailDto: SendEmailDto): Promise<EmailMessageDto> {
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      const message = {
+        subject: emailDto.subject,
+        body: {
+          contentType: emailDto.bodyType || 'HTML',
+          content: emailDto.body,
+        },
+        toRecipients: emailDto.toRecipients.map((r) => ({
+          emailAddress: { address: r.email, name: r.name },
+        })),
+        ccRecipients: emailDto.ccRecipients?.map((r) => ({
+          emailAddress: { address: r.email, name: r.name },
+        })),
+        bccRecipients: emailDto.bccRecipients?.map((r) => ({
+          emailAddress: { address: r.email, name: r.name },
+        })),
+        importance: emailDto.importance || 'normal',
+      };
+
+      const sentMessage = await graphClient.api('/me/sendMail').post({
+        message,
+        saveToSentItems: true,
+      });
+
+      // Graph API sendMail doesn't return the message, fetch it from sent items
+      try {
+        const sentMessages = await graphClient
+          .api('/me/mailFolders/sentitems/messages')
+          .top(1)
+          .orderby('sentDateTime desc')
+          .get();
+
+        if (sentMessages.value?.length) {
+          return this.mapGraphMessageToDto(sentMessages.value[0]);
+        }
+      } catch (err) {
+        this.logger.warn('Email sent, but could not retrieve from Sent Items yet');
+      }
+
+      throw new BadRequestException('Email sent but could not retrieve confirmation');
+    } catch (error) {
+      this.logger.error('Failed to send email', error.stack);
+      throw new BadRequestException('Failed to send email');
+    }
+  }
+
+  /**
+   * Reply to email
+   */
+  async replyToEmail(userId: string, messageId: string, replyDto: ReplyEmailDto): Promise<void> {
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      const endpoint = replyDto.replyAll ? `/me/messages/${messageId}/replyAll` : `/me/messages/${messageId}/reply`;
+
+      await graphClient.api(endpoint).post({
+        comment: replyDto.body,
+      });
+    } catch (error) {
+      this.logger.error('Failed to reply to email', error);
+      throw new BadRequestException('Failed to reply to email');
+    }
+  }
+
+  /**
+   * Forward email
+   */
+  async forwardEmail(userId: string, messageId: string, forwardDto: ForwardEmailDto): Promise<void> {
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      await graphClient.api(`/me/messages/${messageId}/forward`).post({
+        comment: forwardDto.comment || '',
+        toRecipients: forwardDto.toRecipients.map((r) => ({
+          emailAddress: { address: r.email, name: r.name },
+        })),
+      });
+    } catch (error) {
+      this.logger.error('Failed to forward email', error);
+      throw new BadRequestException('Failed to forward email');
+    }
+  }
+
+  /**
+   * Set follow-up reminder
+   */
+  async setFollowUp(userId: string, messageId: string, followUpDto: SetFollowUpDto): Promise<void> {
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      await graphClient.api(`/me/messages/${messageId}`).patch({
+        flag: {
+          flagStatus: 'flagged',
+          dueDateTime: {
+            dateTime: followUpDto.dueDateTime,
+            timeZone: 'UTC',
+          },
+          dueDateString: followUpDto.dueDateString
+            ? {
+                dateTime: followUpDto.dueDateString,
+                timeZone: 'UTC',
+              }
+            : undefined,
+        },
+      });
+    } catch (error) {
+      this.logger.error('Failed to set follow-up', error);
+      throw new BadRequestException('Failed to set follow-up reminder');
+    }
+  }
+
+  /**
+   * Link conversation to project
+   */
+  async linkConversationToProject(projectId: string, conversationId: string, userId: string): Promise<void> {
+    // Verify conversation exists in user's mailbox
+    await this.getConversation(userId, conversationId);
+
+    // Store link in database
+    await this.db.insert(projectEmails).values({
+      projectId,
+      conversationId,
+      subjectSnapshot: '', // Could fetch from conversation
+      linkedBy: userId,
+      linkedAt: new Date(),
+    });
+  }
+
+  /**
+   * Unlink conversation from project
+   */
+  async unlinkConversationFromProject(projectId: string, conversationId: string): Promise<void> {
+    await this.db
+      .update(projectEmails)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(projectEmails.projectId, projectId), eq(projectEmails.conversationId, conversationId)));
+  }
+
+  /**
+   * Link message to task
+   */
+  async linkMessageToTask(taskId: string, messageId: string, userId: string): Promise<void> {
+    // Verify message exists in user's mailbox
+    await this.getMessage(userId, messageId);
+
+    // Store link in database
+    await this.db.insert(taskEmails).values({
+      taskId,
+      messageId,
+      subjectSnapshot: '', // Could fetch from message
+      linkedBy: userId,
+      linkedAt: new Date(),
+    });
+  }
+
+  /**
+   * Unlink message from task
+   */
+  async unlinkMessageFromTask(taskId: string, messageId: string): Promise<void> {
+    await this.db
+      .update(taskEmails)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(taskEmails.taskId, taskId), eq(taskEmails.messageId, messageId)));
+  }
+
+  /**
+   * Map Graph API message to DTO
+   */
+  private mapGraphMessageToDto(graphMessage: any, includeBody: boolean = false): EmailMessageDto {
+    const mapRecipient = (recipient: any): EmailRecipientDto => ({
+      email: recipient.emailAddress.address,
+      name: recipient.emailAddress.name,
+    });
+
+    return {
+      id: graphMessage.id,
+      conversationId: graphMessage.conversationId,
+      subject: graphMessage.subject,
+      from: mapRecipient(graphMessage.from),
+      toRecipients: (graphMessage.toRecipients || []).map(mapRecipient),
+      ccRecipients: (graphMessage.ccRecipients || []).map(mapRecipient),
+      bccRecipients: (graphMessage.bccRecipients || []).map(mapRecipient),
+      bodyPreview: graphMessage.bodyPreview,
+      body: includeBody && graphMessage.body ? graphMessage.body : undefined,
+      isRead: graphMessage.isRead,
+      isDraft: graphMessage.isDraft,
+      hasAttachments: graphMessage.hasAttachments,
+      attachments:
+        graphMessage.attachments?.map((att: any) => ({
+          id: att.id,
+          name: att.name,
+          contentType: att.contentType,
+          size: att.size,
+          isInline: att.isInline,
+        })) || [],
+      importance: graphMessage.importance,
+      receivedDateTime: new Date(graphMessage.receivedDateTime),
+      sentDateTime: new Date(graphMessage.sentDateTime),
+      flag: graphMessage.flag,
+    };
+  }
+}

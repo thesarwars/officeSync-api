@@ -1,0 +1,192 @@
+import { Controller, Get, Patch, Delete, Body, Param, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
+import { UserService } from './user.service';
+import { UpdateUserDto, UpdateUserPreferencesDto, UserResponseDto, UserPreferencesResponseDto } from './dto/user.dto';
+import { CurrentTenant, CurrentUser } from '../../common/decorators';
+import type { JwtPayload } from '../../common/decorators';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators';
+
+/**
+ * User/Member Controller
+ * Handles HTTP requests for user/member management
+ * Routes follow /members convention as per API spec
+ */
+@ApiTags('Members')
+@ApiBearerAuth()
+@Controller('members')
+export class UserController {
+  constructor(private readonly service: UserService) {}
+
+  /**
+   * Get all members in tenant
+   */
+  @Get()
+  @ApiOperation({
+    summary: 'List all members',
+    description: 'Get all members (users) in the current tenant',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Members list retrieved successfully',
+    type: [UserResponseDto],
+  })
+  async findAll(@CurrentTenant() tenantId: string): Promise<UserResponseDto[]> {
+    return this.service.findAll(tenantId);
+  }
+
+  /**
+   * Get member by ID
+   */
+  @Get(':id')
+  @ApiOperation({
+    summary: 'Get member by ID',
+    description: 'Retrieve member information by user ID',
+  })
+  @ApiParam({ name: 'id', description: 'User UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Member information retrieved successfully',
+    type: UserResponseDto,
+  })
+  @ApiResponse({ status: 404, description: 'Member not found' })
+  async findOne(@Param('id') userId: string, @CurrentTenant() tenantId: string): Promise<UserResponseDto> {
+    return this.service.findByIdOrFail(userId, tenantId);
+  }
+
+  /**
+   * Update member information
+   */
+  @Patch(':id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Update member',
+    description: 'Update member information (role updates require admin/owner)',
+  })
+  @ApiParam({ name: 'id', description: 'User UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Member updated successfully',
+    type: UserResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Invalid input' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Member not found' })
+  async update(
+    @Param('id') userId: string,
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() currentUser: JwtPayload,
+    @Body() updateDto: UpdateUserDto,
+  ): Promise<UserResponseDto> {
+    return this.service.update(userId, tenantId, updateDto, currentUser.role);
+  }
+
+  /**
+   * Delete member (soft delete)
+   * Requires admin or owner role
+   */
+  @Delete(':id')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'owner')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Delete member',
+    description: 'Soft delete a member (requires admin or owner role)',
+  })
+  @ApiParam({ name: 'id', description: 'User UUID' })
+  @ApiResponse({ status: 204, description: 'Member deleted successfully' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Member not found' })
+  async delete(@Param('id') userId: string, @CurrentTenant() tenantId: string): Promise<void> {
+    await this.service.softDelete(userId, tenantId);
+  }
+
+  /**
+   * Get current user's profile
+   */
+  @Get('me/profile')
+  @ApiOperation({
+    summary: 'Get my profile',
+    description: 'Get the current authenticated user profile',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Profile retrieved successfully',
+    type: UserResponseDto,
+  })
+  async getMyProfile(
+    @CurrentUser() currentUser: JwtPayload,
+    @CurrentTenant() tenantId: string,
+  ): Promise<UserResponseDto> {
+    return this.service.findByIdOrFail(currentUser.id, tenantId);
+  }
+
+  /**
+   * Update current user's profile
+   */
+  @Patch('me/profile')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Update my profile',
+    description: 'Update the current authenticated user profile',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Profile updated successfully',
+    type: UserResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Invalid input' })
+  async updateMyProfile(
+    @CurrentUser() currentUser: JwtPayload,
+    @CurrentTenant() tenantId: string,
+    @Body() updateDto: UpdateUserDto,
+  ): Promise<UserResponseDto> {
+    // Remove role from update if present - users can't change their own role
+    const { ...profileUpdate } = updateDto;
+
+    return this.service.update(currentUser.id, tenantId, profileUpdate, currentUser.role);
+  }
+
+  /**
+   * Get current user's preferences
+   */
+  @Get('me/preferences')
+  @ApiOperation({
+    summary: 'Get my preferences',
+    description: 'Get the current authenticated user preferences',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Preferences retrieved successfully',
+    type: UserPreferencesResponseDto,
+  })
+  async getMyPreferences(
+    @CurrentUser() currentUser: JwtPayload,
+    @CurrentTenant() tenantId: string,
+  ): Promise<UserPreferencesResponseDto> {
+    return this.service.getPreferences(currentUser.id, tenantId);
+  }
+
+  /**
+   * Update current user's preferences
+   */
+  @Patch('me/preferences')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Update my preferences',
+    description: 'Update the current authenticated user preferences',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Preferences updated successfully',
+    type: UserPreferencesResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Invalid input' })
+  async updateMyPreferences(
+    @CurrentUser() currentUser: JwtPayload,
+    @CurrentTenant() tenantId: string,
+    @Body() updateDto: UpdateUserPreferencesDto,
+  ): Promise<UserPreferencesResponseDto> {
+    return this.service.updatePreferences(currentUser.id, tenantId, updateDto);
+  }
+}
