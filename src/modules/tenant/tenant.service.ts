@@ -94,12 +94,13 @@ export class TenantService {
   /**
    * Mark tenant as onboarded
    */
-  async markAsOnboarded(tenantId: string): Promise<void> {
+  async markAsOnboarded(tenantId: string, status: TenantStatus = TenantStatus.TRIAL): Promise<void> {
     this.logger.log(`Marking tenant as onboarded: ${tenantId}`);
 
     await this.db
       .update(tenants)
       .set({
+        status: status,
         onboarded: true,
         onboardedAt: new Date(),
         updatedAt: new Date(),

@@ -20,7 +20,6 @@ import {
  * Uses @SkipTenantGuard() to bypass TenantGuard while keeping JwtAuthGuard active.
  */
 @ApiTags('Onboarding')
-@SkipTenantGuard()
 @Controller('onboarding')
 @ApiBearerAuth()
 export class OnboardingController {
@@ -29,6 +28,7 @@ export class OnboardingController {
   /**
    * Step 1: Setup organization details (REQUIRED)
    */
+  @SkipTenantGuard()
   @Post('tenant')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -144,6 +144,7 @@ export class OnboardingController {
   /**
    * Get onboarding progress status
    */
+  @SkipTenantGuard()
   @Get('status')
   @ApiOperation({
     summary: 'Get onboarding status',

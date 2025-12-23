@@ -256,7 +256,7 @@ export class AuthService {
       const needsOnboarding = !hasTenant || !isTenantOnboarded;
 
       const userProfile = await this.getUserProfile(user.id);
-      const nextPageUrl = needsOnboarding ? '/onboarding/step-1' : '/dashboard';
+      const nextPageUrl = needsOnboarding ? '/onboarding' : '/';
 
       return {
         accessToken: jwtTokens.accessToken,
@@ -295,7 +295,11 @@ export class AuthService {
       msUserId: user.msUserId,
     };
 
-    const accessToken = this.jwtService.sign(payload);
+    const accessToken = this.jwtService.sign(payload, {
+      secret: this.configService.get('JWT_SECRET'),
+      expiresIn: this.configService.get('JWT_EXPIRES_IN', '24h'),
+    });
+
     const refreshToken = this.jwtService.sign(payload, {
       secret: this.configService.get('JWT_REFRESH_SECRET'),
       expiresIn: this.configService.get('JWT_REFRESH_EXPIRES_IN', '7d'),
@@ -304,8 +308,32 @@ export class AuthService {
     return {
       accessToken,
       refreshToken,
-      expiresIn: 24 * 60 * 60, // 24 hours in seconds
+      expiresIn: this.parseExpires(this.configService.get('JWT_EXPIRES_IN', '24h')),
     };
+  }
+
+  /**
+   * Parse expiration time string into seconds
+   * @param value - Expiration time string (e.g., "30s", "2m", "1h", "7d")
+   * @returns Expiration time in seconds
+   */
+  private parseExpires(value: string): number {
+    const match = value.match(/^(\d+)([smhd])$/); // supports seconds, minutes, hours, days
+    if (!match) return parseInt(value, 10); // fallback if plain number
+    const num = parseInt(match[1], 10);
+    const unit = match[2];
+    switch (unit) {
+      case 's':
+        return num;
+      case 'm':
+        return num * 60;
+      case 'h':
+        return num * 60 * 60;
+      case 'd':
+        return num * 60 * 60 * 24;
+      default:
+        return num;
+    }
   }
 
   /**
@@ -483,7 +511,7 @@ export class AuthService {
     const jwtTokens = this.generateTokens(user);
 
     const userProfile = await this.getUserProfile(user.id);
-    const nextPageUrl = '/dashboard';
+    const nextPageUrl = '/';
 
     return {
       accessToken: jwtTokens.accessToken,

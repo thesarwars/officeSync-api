@@ -1,5 +1,5 @@
-import { pgTable, uuid, text, timestamp, pgEnum, jsonb, uniqueIndex } from 'drizzle-orm/pg-core';
-import { relations } from 'drizzle-orm';
+import { pgTable, uuid, text, timestamp, pgEnum, uniqueIndex } from 'drizzle-orm/pg-core';
+import { relations, sql } from 'drizzle-orm';
 import { tenants } from '../../tenant/schema/tenant.schema';
 import { users } from '../../user/schema/user.schema';
 
@@ -65,20 +65,28 @@ export const tokenProviderEnum = pgEnum('token_provider', ['microsoft']);
  * Tokens table
  * Stores encrypted OAuth tokens for integrations
  */
-export const tokens = pgTable('tokens', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  provider: tokenProviderEnum('provider').notNull(),
-  homeAccountId: text('home_account_id').notNull(),
-  tokenCacheEnc: text('token_cache_enc').notNull(),
-  scopes: text('scopes').array().notNull().default([]),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-  deletedAt: timestamp('deleted_at', { withTimezone: true }),
-});
+export const tokens = pgTable(
+  'tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: tokenProviderEnum('provider').notNull(),
+    homeAccountId: text('home_account_id').notNull(),
+    tokenCacheEnc: text('token_cache_enc').notNull(),
+    scopes: text('scopes').array().notNull().default([]),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => ({
+    userIdProviderUnique: uniqueIndex('tokens_user_id_provider_unique')
+      .on(table.userId, table.provider)
+      .where(sql`${table.deletedAt} IS NULL`),
+  }),
+);
 
 /**
  * Tokens relations

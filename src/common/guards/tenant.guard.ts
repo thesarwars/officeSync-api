@@ -7,7 +7,8 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { Observable } from 'rxjs';
+import { UserService } from 'src/modules/user/user.service';
+import { JwtPayload } from '../interfaces/jwt-payload.interface';
 
 /**
  * TenantGuard
@@ -23,9 +24,12 @@ import { Observable } from 'rxjs';
 export class TenantGuard implements CanActivate {
   private readonly logger = new Logger(TenantGuard.name);
 
-  constructor(private readonly reflector: Reflector) {}
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly userService: UserService,
+  ) {}
 
-  canActivate(context: ExecutionContext): boolean | Promise<boolean> | Observable<boolean> {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const handler = context.getHandler();
     const targetClass = context.getClass();
 
@@ -43,8 +47,8 @@ export class TenantGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest<{ user?: { tenantId?: string }; tenantId?: string }>();
-    const user = request.user;
+    const request = context.switchToHttp().getRequest<{ user?: JwtPayload; tenantId?: string }>();
+    const user = request.user as JwtPayload;
 
     // Ensure user is authenticated
     if (!user) {
@@ -52,12 +56,21 @@ export class TenantGuard implements CanActivate {
       throw new UnauthorizedException('User not authenticated. JWT token is required.');
     }
 
-    // Ensure tenant context exists
-    if (!user.tenantId) {
-      this.logger.warn(`TenantGuard blocked: user ${JSON.stringify(user)} missing tenantId`);
-      throw new ForbiddenException(
-        'Workspace context is required. Please complete onboarding to set up your organization.',
-      );
+    // If tenantId is missing, try to fetch it from DB
+    if (!user.tenantId && user.id) {
+      this.logger.debug(`TenantGuard: tenantId missing, fetching from DB for user=${user.id}`);
+
+      const tenantId = await this.userService.getUserTenantId(user.id);
+
+      if (!tenantId) {
+        this.logger.warn(`TenantGuard blocked: user ${JSON.stringify(user)} missing tenantId`);
+        throw new ForbiddenException(
+          'Workspace context is required. Please complete onboarding to set up your organization.',
+        );
+      }
+
+      user.tenantId = tenantId;
+      this.logger.debug(`TenantGuard enriched user with tenantId=${tenantId}`);
     }
 
     // Attach tenantId to request for downstream services
