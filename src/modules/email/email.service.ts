@@ -114,7 +114,13 @@ export class EmailService {
       }
 
       // Pagination
-      request = request.top(query.top || 50).skip(query.skip || 0);
+      request = request.top(query.top || 50);
+
+      // Only apply skip if no search is performed
+      // TODO: Graph API skip behaves differently with search. Need to handle nextLink for accurate pagination, using `@odata.nextLink` instead.
+      if (!query.search) {
+        request = request.skip(query.skip || 0);
+      }
 
       const response = await request.get();
 
