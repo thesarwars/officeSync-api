@@ -56,22 +56,16 @@ export class IntegrationController {
     summary: 'Initiate Outlook integration',
     description: 'Start the OAuth flow for Outlook mail or calendar integration',
   })
-  @ApiQuery({
-    name: 'type',
-    enum: IntegrationType,
-    description: 'Integration type (outlook_mail or outlook_calendar)',
-  })
   @ApiResponse({
     status: 200,
     description: 'Integration initiation successful',
     type: OutlookIntegrationResponseDto,
   })
   async initiateOutlookIntegration(
-    @Query('type') type: IntegrationType,
     @CurrentUser() user: UserPayload,
     @CurrentTenant() tenantId: string,
   ): Promise<OutlookIntegrationResponseDto> {
-    return this.service.initiateOutlookIntegration(type, user.id, tenantId);
+    return this.service.initiateOutlookIntegration(user.id, tenantId);
   }
 
   /**

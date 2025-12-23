@@ -82,12 +82,10 @@ export class IntegrationService {
    * Initiate Outlook integration
    * Encodes user and tenant info in state for secure callback handling
    */
-  async initiateOutlookIntegration(
-    type: IntegrationType,
-    userId: string,
-    tenantId: string,
-  ): Promise<OutlookIntegrationResponseDto> {
+  async initiateOutlookIntegration(userId: string, tenantId: string): Promise<OutlookIntegrationResponseDto> {
     const randomToken = CryptoUtil.generateRandomToken();
+
+    const type = IntegrationType.MS_OUTLOOK;
 
     // Encode user and tenant info in state for callback
     const stateData = {
