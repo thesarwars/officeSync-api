@@ -171,13 +171,12 @@ export class TaskController {
   /**
    * Link an email message to a task
    */
-  @Post(':id/messages/:messageId')
+  @Post(':id/messages')
   @ApiOperation({
     summary: 'Link email message to task',
     description: 'Link an email message to a task',
   })
   @ApiParam({ name: 'id', description: 'Task UUID' })
-  @ApiParam({ name: 'messageId', description: 'Email message ID from Microsoft Graph' })
   @ApiResponse({
     status: 201,
     description: 'Message linked successfully',
@@ -189,13 +188,9 @@ export class TaskController {
     @CurrentTenant() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Param('id', ParseUUIDPipe) id: string,
-    @Param('messageId') messageId: string,
     @Body() linkDto: LinkMessageDto,
   ): Promise<TaskEmailResponseDto> {
-    return this.service.linkMessage(tenantId, id, user.id, {
-      ...linkDto,
-      messageId,
-    });
+    return this.service.linkMessage(tenantId, id, user.id, linkDto);
   }
 
   /**

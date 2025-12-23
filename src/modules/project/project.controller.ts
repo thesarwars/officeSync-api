@@ -169,13 +169,12 @@ export class ProjectController {
   /**
    * Link an email conversation to a project
    */
-  @Post(':id/emails/:conversationId')
+  @Post(':id/emails')
   @ApiOperation({
     summary: 'Link email to project',
     description: 'Link an email conversation to a project',
   })
   @ApiParam({ name: 'id', description: 'Project UUID' })
-  @ApiParam({ name: 'conversationId', description: 'Email conversation ID from Microsoft Graph' })
   @ApiResponse({
     status: 201,
     description: 'Email linked successfully',
@@ -187,13 +186,9 @@ export class ProjectController {
     @CurrentTenant() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Param('id', ParseUUIDPipe) id: string,
-    @Param('conversationId') conversationId: string,
     @Body() linkDto: LinkEmailDto,
   ): Promise<ProjectEmailResponseDto> {
-    return this.service.linkEmail(tenantId, id, user.id, {
-      ...linkDto,
-      conversationId,
-    });
+    return this.service.linkEmail(tenantId, id, user.id, linkDto);
   }
 
   /**
