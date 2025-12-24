@@ -29,11 +29,7 @@ export class ReminderService {
   /**
    * Create follow-up reminder for email
    */
-  async createFollowUpReminder(
-    userId: string,
-    tenantId: string,
-    dto: CreateFollowUpReminderDto,
-  ): Promise<ReminderDto> {
+  async createFollowUpReminder(userId: string, tenantId: string, dto: CreateFollowUpReminderDto): Promise<ReminderDto> {
     const triggerAt = this.parseReminderString(dto.reminderAfter);
 
     const [reminder] = await this.db
@@ -58,11 +54,7 @@ export class ReminderService {
   /**
    * Create general reminder
    */
-  async createGeneralReminder(
-    userId: string,
-    tenantId: string,
-    dto: CreateGeneralReminderDto,
-  ): Promise<ReminderDto> {
+  async createGeneralReminder(userId: string, tenantId: string, dto: CreateGeneralReminderDto): Promise<ReminderDto> {
     const [reminder] = await this.db
       .insert(reminders)
       .values({
@@ -192,10 +184,7 @@ export class ReminderService {
         }
       } else if (reminder.targetType === 'message') {
         // Get message and check its conversation for replies
-        const message = await graphClient
-          .api(`/me/messages/${reminder.targetId}`)
-          .select('conversationId')
-          .get();
+        const message = await graphClient.api(`/me/messages/${reminder.targetId}`).select('conversationId').get();
 
         const messages = await graphClient
           .api(`/me/messages`)
@@ -276,7 +265,7 @@ export class ReminderService {
     }
 
     // Parse relative time: "+3 days", "+1 week", "+2 hours"
-    const match = reminderStr.match(/^\+(\d+)\s*(minute|hour|day|week|month)s?$/i);
+    const match = reminderStr.match(/^\+?(\d+)\s*(minute|hour|day|week|month)s?$/i);
     if (!match) {
       throw new BadRequestException(`Invalid reminder format: ${reminderStr}`);
     }
