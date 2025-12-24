@@ -209,11 +209,13 @@ export class EmailService {
 
   /**
    * Send new email
+   * Refined send email process to create draft first, then send. This allows retrieval of message ID and details properly.
    */
   async sendEmail(userId: string, emailDto: SendEmailDto): Promise<EmailMessageDto> {
     const graphClient = await this.getGraphClient(userId);
 
     try {
+      // Step 1: Build the message object
       const message = {
         subject: emailDto.subject,
         body: {
@@ -232,30 +234,22 @@ export class EmailService {
         importance: emailDto.importance || 'normal',
       };
 
-      const sentMessage = await graphClient.api('/me/sendMail').post({
-        message,
-        saveToSentItems: true,
-      });
+      // Step 2: Create draft
+      // Since Graph API sendMail doesn't return the message, creating a draft first will help to get the message ID and details
+      const draft = await graphClient.api('/me/messages').post(message);
 
-      // Graph API sendMail doesn't return the message, fetch it from sent items
-      try {
-        const sentMessages = await graphClient
-          .api('/me/mailFolders/sentitems/messages')
-          .top(1)
-          .orderby('sentDateTime desc')
-          .get();
+      // Step 3: Send draft
+      await graphClient.api(`/me/messages/${draft.id}/send`).post();
 
-        if (sentMessages.value?.length) {
-          return this.mapGraphMessageToDto(sentMessages.value[0]);
-        }
-      } catch (err) {
-        this.logger.warn('Email sent, but could not retrieve from Sent Items yet');
-      }
+      // Step 4: Normalize DTO before returning
+      const dto = this.mapGraphMessageToDto(draft);
+      dto.isDraft = false;
+      dto.sentDateTime = new Date(); // approximate send time
 
-      throw new BadRequestException('Email sent but could not retrieve confirmation');
-    } catch (error) {
-      this.logger.error('Failed to send email', error.stack);
-      throw new BadRequestException('Failed to send email');
+      return dto;
+    } catch (error: any) {
+      this.logger.error(`Failed to send email: ${error.message}`, error.stack, 'EmailService');
+      throw new BadRequestException(error.message || 'Failed to send email');
     }
   }
 
