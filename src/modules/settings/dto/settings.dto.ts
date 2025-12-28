@@ -162,7 +162,7 @@ export class CreateProjectLabelDto {
   @ApiPropertyOptional({ description: 'Label icon (emoji or icon name)' })
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(50)
   icon?: string;
 
   @ApiProperty({ description: 'Label color (hex code)' })
@@ -181,7 +181,7 @@ export class UpdateProjectLabelDto {
   @ApiPropertyOptional({ description: 'Label icon (emoji or icon name)' })
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(50)
   icon?: string;
 
   @ApiPropertyOptional({ description: 'Label color (hex code)' })
@@ -225,7 +225,7 @@ export class CreateTaskLabelDto {
   @ApiPropertyOptional({ description: 'Label icon (emoji or icon name)' })
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(50)
   icon?: string;
 
   @ApiProperty({ description: 'Label color (hex code)' })
@@ -244,7 +244,7 @@ export class UpdateTaskLabelDto {
   @ApiPropertyOptional({ description: 'Label icon (emoji or icon name)' })
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(50)
   icon?: string;
 
   @ApiPropertyOptional({ description: 'Label color (hex code)' })
@@ -452,7 +452,7 @@ export class CreateProjectUpdateTypeDto {
   @ApiPropertyOptional({ description: 'Update icon (emoji or icon name)' })
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(50)
   icon?: string;
 
   @ApiProperty({ description: 'Update color (hex code)' })
@@ -471,7 +471,7 @@ export class UpdateProjectUpdateTypeDto {
   @ApiPropertyOptional({ description: 'Update icon (emoji or icon name)' })
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(50)
   icon?: string;
 
   @ApiPropertyOptional({ description: 'Update color (hex code)' })
