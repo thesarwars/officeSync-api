@@ -70,10 +70,10 @@ export class EmailAttachmentDto {
 //   reminderDateTime?: string; // ISO 8601 format
 // }
 export class SetFollowUpDto {
-  @ApiProperty()
-  @IsOptional()
-  @IsString()
-  dueDateTime: string; // ISO 8601 format
+  // @ApiProperty()
+  // @IsOptional()
+  // @IsString()
+  // dueDateTime: string; // ISO 8601 format
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -252,10 +252,10 @@ export class SendEmailDto {
   @IsString({ each: true })
   attachmentIds?: string[];
 
-  @ApiPropertyOptional({ type: [SetFollowUpDto] })
+  @ApiPropertyOptional({ type: SetFollowUpDto })
   @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
+  @ValidateNested()
+  @Type(() => SetFollowUpDto)
   followUpReminder?: SetFollowUpDto;
 }
 

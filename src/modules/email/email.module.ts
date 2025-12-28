@@ -4,6 +4,7 @@ import { EmailService } from './email.service';
 import { DatabaseModule } from '../../core/db';
 import { IntegrationModule } from '../integration/integration.module';
 import { TokenModule } from '../token/token.module';
+import { ReminderModule } from '../reminder/reminder.module';
 
 /**
  * Email Module
@@ -14,7 +15,7 @@ import { TokenModule } from '../token/token.module';
  * - IntegrationModule: For Graph API access tokens
  */
 @Module({
-  imports: [DatabaseModule, IntegrationModule, TokenModule],
+  imports: [DatabaseModule, IntegrationModule, TokenModule, ReminderModule],
   controllers: [EmailController],
   providers: [EmailService],
   exports: [EmailService],

@@ -116,8 +116,12 @@ export class EmailController {
     description: 'Email sent successfully',
     type: EmailMessageDto,
   })
-  async sendEmail(@CurrentUser() user: UserPayload, @Body() emailDto: SendEmailDto): Promise<EmailMessageDto> {
-    return this.service.sendEmail(user.id, emailDto);
+  async sendEmail(
+    @CurrentUser() user: UserPayload,
+    @CurrentTenant() tenantId: string,
+    @Body() emailDto: SendEmailDto,
+  ): Promise<EmailMessageDto> {
+    return this.service.sendEmail(user.id, tenantId, emailDto);
   }
 
   /**
@@ -180,9 +184,10 @@ export class EmailController {
   })
   async setFollowUp(
     @CurrentUser() user: UserPayload,
+    @CurrentTenant() tenantId: string,
     @Param('id') messageId: string,
     @Body() followUpDto: SetFollowUpDto,
   ): Promise<void> {
-    return this.service.setFollowUp(user.id, messageId, followUpDto);
+    return this.service.setFollowUp(user.id, tenantId, messageId, followUpDto);
   }
 }

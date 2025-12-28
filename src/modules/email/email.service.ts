@@ -11,7 +11,7 @@ import { Client } from '@microsoft/microsoft-graph-client';
 import { eq, and, isNull } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
-import { IntegrationService } from '../integration/integration.service';
+// import { IntegrationService } from '../integration/integration.service';
 import { projectEmails, taskEmails } from '../../schema';
 import {
   EmailFolder,
@@ -27,6 +27,7 @@ import {
   EmailRecipientDto,
 } from './dto/email.dto';
 import { TokenProviderType, TokenService } from '../token/token.service';
+import { ReminderService } from '../reminder/reminder.service';
 
 /**
  * Email Service
@@ -39,6 +40,7 @@ export class EmailService {
   constructor(
     @Inject(DRIZZLE_CLIENT) private db: Database,
     private tokenService: TokenService,
+    private reminderService: ReminderService,
   ) {}
 
   /**
@@ -211,7 +213,7 @@ export class EmailService {
    * Send new email
    * Refined send email process to create draft first, then send. This allows retrieval of message ID and details properly.
    */
-  async sendEmail(userId: string, emailDto: SendEmailDto): Promise<EmailMessageDto> {
+  async sendEmail(userId: string, tenantId: string, emailDto: SendEmailDto): Promise<EmailMessageDto> {
     const graphClient = await this.getGraphClient(userId);
 
     try {
@@ -238,13 +240,27 @@ export class EmailService {
       // Since Graph API sendMail doesn't return the message, creating a draft first will help to get the message ID and details
       const draft = await graphClient.api('/me/messages').post(message);
 
-      // Step 3: Send draft
-      await graphClient.api(`/me/messages/${draft.id}/send`).post();
+      // Step 3: Send draft (must pass `{}` to satisfy typings)
+      await graphClient.api(`/me/messages/${draft.id}/send`).post({});
 
-      // Step 4: Normalize DTO before returning
-      const dto = this.mapGraphMessageToDto(draft);
-      dto.isDraft = false;
-      dto.sentDateTime = new Date(); // approximate send time
+      // Step 4: Fetch updated message for authoritative state
+      const updatedMessage = await graphClient.api(`/me/messages/${draft.id}`).get();
+      const dto = this.mapGraphMessageToDto(updatedMessage);
+
+      dto.isDraft = false; // Ensure it's marked as sent
+      if (!dto.sentDateTime) {
+        dto.sentDateTime = new Date(); // Set sent time if missing
+      }
+
+      // Step 5: Set follow-up reminder if requested
+      if (emailDto.followUpReminder) {
+        try {
+          await this.setFollowUp(userId, tenantId, draft.id, emailDto.followUpReminder);
+        } catch (error) {
+          this.logger.error('Failed to set follow-up after sending email', error);
+          this.logger.debug(error);
+        }
+      }
 
       return dto;
     } catch (error: any) {
@@ -293,28 +309,45 @@ export class EmailService {
   /**
    * Set follow-up reminder
    */
-  async setFollowUp(userId: string, messageId: string, followUpDto: SetFollowUpDto): Promise<void> {
+  async setFollowUp(userId: string, tenantId: string, messageId: string, followUpDto: SetFollowUpDto): Promise<void> {
     const graphClient = await this.getGraphClient(userId);
 
     try {
-      await graphClient.api(`/me/messages/${messageId}`).patch({
-        flag: {
-          flagStatus: 'flagged',
-          dueDateTime: {
-            dateTime: followUpDto.dueDateTime,
-            timeZone: 'UTC',
-          },
-          dueDateString: followUpDto.dueDateString
-            ? {
-                dateTime: followUpDto.dueDateString,
+      // TODO: Set a follow-up reminder internally using the reminder service
+      const reminderAfer = followUpDto.dueDateString || null;
+      if (!reminderAfer) {
+        throw new BadRequestException('Due date string is required for follow-up reminder');
+      }
+      await this.reminderService.setFollowUpForExistingEmail(userId, tenantId, messageId, reminderAfer);
+
+      // Set flag on the email message in Outlook
+      try {
+        const dueDateTime = this.reminderService.parseReminderString(reminderAfer);
+
+        if (dueDateTime) {
+          const isoDueDate =
+            dueDateTime instanceof Date ? dueDateTime.toISOString().replace(/\.\d{3}Z$/, 'Z') : dueDateTime;
+
+          await graphClient.api(`/me/messages/${messageId}`).patch({
+            flag: {
+              flagStatus: 'flagged',
+              dueDateTime: {
+                dateTime: isoDueDate,
                 timeZone: 'UTC',
-              }
-            : undefined,
-        },
-      });
+              },
+            },
+          });
+        }
+      } catch (error) {
+        this.logger.error('Failed to set flag on email for follow-up via MS Graph', error);
+        this.logger.debug(error);
+      }
     } catch (error) {
       this.logger.error('Failed to set follow-up', error);
-      throw new BadRequestException('Failed to set follow-up reminder');
+      this.logger.debug(error);
+
+      // throw new BadRequestException('Failed to set follow-up reminder');
+      throw new BadRequestException(error.message || 'Failed to set follow-up reminder');
     }
   }
 

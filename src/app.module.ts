@@ -24,6 +24,7 @@ import { ActivityModule } from './modules/activity/activity.module';
 import { EmailModule } from './modules/email/email.module';
 import { CalendarModule } from './modules/calendar/calendar.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { ReminderModule } from './modules/reminder/reminder.module';
 
 @Module({
   imports: [
@@ -73,6 +74,7 @@ import { SettingsModule } from './modules/settings/settings.module';
     EmailModule,
     CalendarModule,
     SettingsModule,
+    ReminderModule,
   ],
   controllers: [AppController],
   providers: [
