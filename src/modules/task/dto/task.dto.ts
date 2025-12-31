@@ -96,44 +96,88 @@ export class CreateTaskDto {
 export class UpdateTaskDto extends PartialType(CreateTaskDto) {}
 
 /**
- * Response DTO for task data
+ * Nested DTO for user reference in task response
+ */
+export class TaskUserDto {
+  @ApiProperty({ description: 'User UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'User display name' })
+  displayName: string;
+
+  @ApiProperty({ description: 'User email' })
+  email: string;
+
+  @ApiPropertyOptional({ description: 'User avatar URL' })
+  avatarUrl?: string | null;
+
+  @ApiProperty({ description: 'User role' })
+  role: string;
+}
+
+/**
+ * Nested DTO for team reference in task response
+ */
+export class TaskTeamDto {
+  @ApiProperty({ description: 'Team UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Team name' })
+  name: string;
+
+  @ApiProperty({ description: 'Team identifier' })
+  identifier: string;
+
+  @ApiPropertyOptional({ description: 'Team icon' })
+  icon?: string | null;
+}
+
+/**
+ * Nested DTO for status reference in task response
+ */
+export class TaskStatusDto {
+  @ApiProperty({ description: 'Status UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Status name' })
+  name: string;
+
+  @ApiProperty({ description: 'Status color' })
+  color: string;
+
+  @ApiProperty({ description: 'Status order' })
+  order: number;
+}
+
+/**
+ * Nested DTO for project reference in task response
+ */
+export class TaskProjectDto {
+  @ApiProperty({ description: 'Project UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Project name' })
+  name: string;
+
+  @ApiProperty({ description: 'Project identifier' })
+  identifier: string;
+
+  @ApiPropertyOptional({ description: 'Project icon' })
+  icon?: string | null;
+}
+
+/**
+ * Response DTO for task data with related objects
  */
 export class TaskResponseDto {
   @ApiProperty({ description: 'Task UUID' })
   id: string;
 
-  @ApiPropertyOptional({ description: 'Project UUID' })
-  projectId?: string | null;
-
   @ApiProperty({ description: 'Task identifier (e.g., "ENG-123" or "TASK-456")' })
   taskIdentifier: string;
 
-  @ApiPropertyOptional({ description: 'Parent task UUID (for sub-tasks)' })
-  parentTaskId?: string | null;
-
   @ApiProperty({ description: 'Task name' })
   name: string;
-
-  @ApiPropertyOptional({ description: 'Task status UUID (FK to task_statuses)' })
-  statusId?: string | null;
-
-  @ApiPropertyOptional({ description: 'Team UUID' })
-  teamId?: string | null;
-
-  @ApiProperty({ description: 'Array of assignee user UUIDs', type: [String] })
-  assignees: string[];
-
-  @ApiProperty({ description: 'Task priority', enum: TaskPriority })
-  priority: 'low' | 'medium' | 'high';
-
-  @ApiPropertyOptional({ description: 'Task start date' })
-  startDate?: string | null;
-
-  @ApiPropertyOptional({ description: 'Task end date' })
-  endDate?: string | null;
-
-  @ApiPropertyOptional({ description: 'Task budget' })
-  budget?: number | null;
 
   @ApiPropertyOptional({ description: 'Short summary of the task' })
   shortSummary?: string | null;
@@ -141,17 +185,35 @@ export class TaskResponseDto {
   @ApiPropertyOptional({ description: 'Task description' })
   description?: string | null;
 
-  @ApiProperty({ description: 'User UUID who created the task' })
-  createdBy: string;
+  @ApiProperty({ description: 'Task priority', enum: TaskPriority })
+  priority: 'low' | 'medium' | 'high';
 
-  @ApiProperty({ description: 'Creation timestamp' })
-  createdAt: Date;
+  @ApiPropertyOptional({ description: 'Task budget' })
+  budget?: number | null;
 
-  @ApiProperty({ description: 'Last update timestamp' })
-  updatedAt: Date;
+  @ApiPropertyOptional({ description: 'Task start date' })
+  startDate?: string | null;
 
-  @ApiPropertyOptional({ description: 'Soft deletion timestamp' })
-  deletedAt?: Date | null;
+  @ApiPropertyOptional({ description: 'Task end date' })
+  endDate?: string | null;
+
+  @ApiPropertyOptional({ description: 'Project object', type: TaskProjectDto })
+  project?: TaskProjectDto | null;
+
+  @ApiPropertyOptional({ description: 'Parent task identifier (for sub-tasks)' })
+  parentTaskIdentifier?: string | null;
+
+  @ApiPropertyOptional({ description: 'Task status object', type: TaskStatusDto })
+  status?: TaskStatusDto | null;
+
+  @ApiPropertyOptional({ description: 'Team object', type: TaskTeamDto })
+  team?: TaskTeamDto | null;
+
+  @ApiProperty({ description: 'Array of assignee objects', type: [TaskUserDto] })
+  assignees: TaskUserDto[];
+
+  @ApiProperty({ description: 'User who created the task', type: TaskUserDto })
+  createdBy: TaskUserDto;
 }
 
 /**

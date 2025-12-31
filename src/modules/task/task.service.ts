@@ -1,13 +1,25 @@
 import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
-import { eq, and, isNull, or } from 'drizzle-orm';
+import { eq, and, isNull, or, inArray } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { Logger } from 'nestjs-pino';
 import { tasks, taskEmails, taskSequences, Task, TaskEmail } from './schema/task.schema';
 import { taskStatuses } from '../settings/schema/settings.schema';
 import { ProjectService } from '../project/project.service';
-import { TaskPriority, CreateTaskDto, UpdateTaskDto, LinkMessageDto, TaskResponseDto } from './dto/task.dto';
-import { ResponseDTO } from '../../common/utils/response-dto.util';
+import {
+  TaskPriority,
+  CreateTaskDto,
+  UpdateTaskDto,
+  LinkMessageDto,
+  TaskResponseDto,
+  TaskUserDto,
+  TaskTeamDto,
+  TaskStatusDto,
+  TaskProjectDto,
+} from './dto/task.dto';
+import { users } from '../user/schema/user.schema';
+import { teams } from '../team/schema/team.schema';
+import { projects } from '../project/schema/project.schema';
 
 /**
  * Task Service
@@ -101,7 +113,7 @@ export class TaskService {
     }
 
     this.logger.log(`Task created successfully: ${task.id} with identifier: ${taskIdentifier}`);
-    return ResponseDTO.map(TaskResponseDto, task) as TaskResponseDto;
+    return this.transformToResponseDto(task);
   }
 
   /**
@@ -179,8 +191,9 @@ export class TaskService {
       .select()
       .from(tasks)
       .where(and(...conditions));
-    
-    return ResponseDTO.map(TaskResponseDto, allTasks) as TaskResponseDto[];
+
+    // Transform to response DTOs with related objects
+    return Promise.all(allTasks.map((task) => this.transformToResponseDto(task)));
   }
 
   /**
@@ -199,7 +212,7 @@ export class TaskService {
       throw new NotFoundException(`Task not found`);
     }
 
-    return ResponseDTO.map(TaskResponseDto, task) as TaskResponseDto;
+    return this.transformToResponseDto(task);
   }
 
   /**
@@ -215,8 +228,9 @@ export class TaskService {
       .select()
       .from(tasks)
       .where(and(eq(tasks.parentTaskId, parentTaskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)));
-    
-    return ResponseDTO.map(TaskResponseDto, subTasks) as TaskResponseDto[];
+
+    // Transform to response DTOs with related objects
+    return Promise.all(subTasks.map((task) => this.transformToResponseDto(task)));
   }
 
   /**
@@ -252,7 +266,7 @@ export class TaskService {
     }
 
     this.logger.log(`Task updated successfully: ${taskId}`);
-    return ResponseDTO.map(TaskResponseDto, updatedTask) as TaskResponseDto;
+    return this.transformToResponseDto(updatedTask);
   }
 
   /**
@@ -364,5 +378,123 @@ export class TaskService {
       .where(eq(taskEmails.id, messageLink.id));
 
     this.logger.log(`Message unlinked successfully from task: ${taskId}`);
+  }
+
+  /**
+   * Transform raw task data to response DTO with related objects
+   * Fetches project, status, team, assignees, creator, and parent task identifier in optimized queries
+   */
+  private async transformToResponseDto(task: Task): Promise<TaskResponseDto> {
+    // Fetch project if projectId exists
+    let project: TaskProjectDto | null = null;
+    if (task.projectId) {
+      const [projectData] = await this.db
+        .select({
+          id: projects.id,
+          name: projects.name,
+          identifier: projects.identifier,
+          icon: projects.icon,
+        })
+        .from(projects)
+        .where(and(eq(projects.id, task.projectId), isNull(projects.deletedAt)))
+        .limit(1);
+      project = projectData || null;
+    }
+
+    // Fetch parent task identifier if parentTaskId exists
+    let parentTaskIdentifier: string | null = null;
+    if (task.parentTaskId) {
+      const [parentTaskData] = await this.db
+        .select({
+          taskIdentifier: tasks.taskIdentifier,
+        })
+        .from(tasks)
+        .where(and(eq(tasks.id, task.parentTaskId), isNull(tasks.deletedAt)))
+        .limit(1);
+      parentTaskIdentifier = parentTaskData?.taskIdentifier || null;
+    }
+
+    // Fetch status if statusId exists
+    let status: TaskStatusDto | null = null;
+    if (task.statusId) {
+      const [statusData] = await this.db
+        .select({
+          id: taskStatuses.id,
+          name: taskStatuses.name,
+          color: taskStatuses.color,
+          order: taskStatuses.order,
+        })
+        .from(taskStatuses)
+        .where(and(eq(taskStatuses.id, task.statusId), isNull(taskStatuses.deletedAt)))
+        .limit(1);
+      status = statusData || null;
+    }
+
+    // Fetch team if teamId exists
+    let team: TaskTeamDto | null = null;
+    if (task.teamId) {
+      const [teamData] = await this.db
+        .select({
+          id: teams.id,
+          name: teams.name,
+          identifier: teams.identifier,
+          icon: teams.icon,
+        })
+        .from(teams)
+        .where(and(eq(teams.id, task.teamId), isNull(teams.deletedAt)))
+        .limit(1);
+      team = teamData || null;
+    }
+
+    // Fetch assignees (all user IDs in the assignees array)
+    let assigneesList: TaskUserDto[] = [];
+    if (task.assignees && task.assignees.length > 0) {
+      const assigneesData = await this.db
+        .select({
+          id: users.id,
+          displayName: users.displayName,
+          email: users.email,
+          avatarUrl: users.avatarUrl,
+          role: users.role,
+        })
+        .from(users)
+        .where(and(inArray(users.id, task.assignees), isNull(users.deletedAt)));
+      assigneesList = assigneesData;
+    }
+
+    // Fetch creator (createdBy)
+    const [creatorData] = await this.db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+        role: users.role,
+      })
+      .from(users)
+      .where(and(eq(users.id, task.createdBy), isNull(users.deletedAt)))
+      .limit(1);
+
+    if (!creatorData) {
+      throw new NotFoundException('Task creator not found');
+    }
+
+    return {
+      id: task.id,
+      taskIdentifier: task.taskIdentifier,
+      name: task.name,
+      shortSummary: task.shortSummary,
+      description: task.description,
+      priority: task.priority,
+      budget: task.budget,
+      startDate: task.startDate,
+      endDate: task.endDate,
+      project,
+      parentTaskIdentifier,
+      status,
+      team,
+      assignees: assigneesList,
+      createdBy: creatorData,
+    };
   }
 }
