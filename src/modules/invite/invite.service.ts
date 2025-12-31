@@ -11,6 +11,7 @@ import { randomBytes } from 'crypto';
 import { MailerService } from '../mailer/mailer.service';
 import { TenantService } from '../tenant/tenant.service';
 import { TeamService } from '../team/team.service';
+import { TeamMemberRole } from '../team/dto/team.dto';
 import { InviteStatus, INVITE_CONFIG, RESENDABLE_STATUSES } from './invite.constants';
 
 /**
@@ -53,14 +54,18 @@ export class InviteService {
 
     // Validate team exists if teamId is provided
     let teamName: string | undefined;
+    let teamRole: TeamMemberRole | null = null;
     if (createDto.teamId) {
       const team = await this.teamService.findByIdOrFail(createDto.teamId, tenantId);
       teamName = team.name;
 
       // Validate team role is provided when teamId is specified
-      if (!createDto.teamRole) {
-        throw new BadRequestException('Team role is required when inviting to a team');
-      }
+      // if (!createDto.teamRole) {
+      //   throw new BadRequestException('Team role is required when inviting to a team');
+      // }
+
+      // Set default team role if not provided
+      teamRole = createDto.teamRole || TeamMemberRole.MEMBER;
     }
 
     // Set default tenant role if not provided
@@ -80,7 +85,7 @@ export class InviteService {
         email: createDto.email,
         tenantRole,
         teamId: createDto.teamId,
-        teamRole: createDto.teamRole,
+        teamRole,
         inviterId,
         token,
         expiresAt,

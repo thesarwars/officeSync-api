@@ -1,6 +1,17 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsString, IsEmail, IsOptional, IsArray, IsUUID, IsBoolean, MinLength, ArrayMinSize } from 'class-validator';
+import {
+  IsString,
+  IsEmail,
+  IsOptional,
+  IsArray,
+  IsUUID,
+  IsBoolean,
+  MinLength,
+  ArrayMinSize,
+  IsEnum,
+} from 'class-validator';
 import { CreateTeamDto } from '../../team/dto/team.dto';
+import { UserRole } from '../../user/dto/user.dto';
 
 /**
  * Step 1: Setup Tenant DTO
@@ -38,21 +49,44 @@ export class SetupTenantDto {
 export { CreateTeamDto };
 
 /**
+ * Invitee DTO for Step 3
+ */
+export class InviteeDto {
+  @ApiProperty({
+    description: 'Email address of the invitee',
+    example: 'john@example.com',
+    type: String,
+  })
+  @IsEmail()
+  email: string;
+
+  @ApiProperty({
+    description: 'User role for the invitee',
+    enum: UserRole,
+    default: UserRole.MEMBER,
+  })
+  @IsEnum(UserRole)
+  tenantRole?: UserRole;
+}
+
+/**
  * Step 3: Send Invites DTO
  */
 export class SendInvitesDto {
   @ApiProperty({
-    description: 'Email addresses to invite',
-    example: ['john@example.com', 'jane@example.com'],
-    type: [String],
+    description: 'List of invitees',
+    type: [InviteeDto],
+    example: [
+      { email: 'john@example.com', tenantRole: UserRole.MEMBER },
+      { email: 'jane@example.com', tenantRole: UserRole.ADMIN },
+    ],
   })
-  @IsEmail({}, { each: true })
   @IsArray()
   @ArrayMinSize(1)
-  emails: string[];
+  invitees: InviteeDto[];
 
   @ApiPropertyOptional({
-    description: 'Optional team ID to associate invites with',
+    description: 'Optional team ID to associate invites with. Include team ID only if a team was created in step 2.',
     example: '550e8400-e29b-41d4-a716-446655440000',
   })
   @IsUUID()

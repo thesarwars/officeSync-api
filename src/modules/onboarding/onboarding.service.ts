@@ -108,16 +108,17 @@ export class OnboardingService {
       throw new BadRequestException('User must have a tenant to invite members');
     }
     const tenantId = user.tenantId;
-    this.logger.log(`Inviting ${dto.emails.length} members for tenant: ${tenantId}`);
+    this.logger.log(`Inviting ${dto.invitees.length} members for tenant: ${tenantId}`);
 
     // Validate tenant not already onboarded
     await this.validateNotOnboarded(tenantId);
 
     // Delegate to InviteService to create invites
     const invites = await Promise.all(
-      dto.emails.map((email) =>
+      dto.invitees.map((invitee) =>
         this.inviteService.create(tenantId, user.id, {
-          email,
+          email: invitee.email,
+          tenantRole: invitee.tenantRole,
           teamId: dto.teamId,
         }),
       ),
