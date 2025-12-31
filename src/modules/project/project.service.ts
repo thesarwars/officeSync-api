@@ -1,13 +1,23 @@
 import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
-import { eq, and, isNull } from 'drizzle-orm';
+import { eq, and, isNull, inArray } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { Logger } from 'nestjs-pino';
 import { projects, projectEmails, Project, ProjectEmail } from './schema/project.schema';
 import { projectStatuses } from '../settings/schema/settings.schema';
-import { ProjectPriority, CreateProjectDto, UpdateProjectDto, LinkEmailDto, ProjectResponseDto } from './dto/project.dto';
+import {
+  ProjectPriority,
+  CreateProjectDto,
+  UpdateProjectDto,
+  LinkEmailDto,
+  ProjectResponseDto,
+  ProjectUserDto,
+  ProjectTeamDto,
+  ProjectStatusDto,
+} from './dto/project.dto';
 import { taskSequences } from '../task/schema/task.schema';
-import { ResponseDTO } from '../../common/utils/response-dto.util';
+import { users } from '../user/schema/user.schema';
+import { teams } from '../team/schema/team.schema';
 
 /**
  * Project Service
@@ -86,7 +96,7 @@ export class ProjectService {
     }
 
     this.logger.log(`Project created successfully: ${project.id} with identifier: ${identifier}`);
-    return ResponseDTO.map(ProjectResponseDto, project) as ProjectResponseDto;
+    return this.transformToResponseDto(project);
   }
 
   /**
@@ -96,11 +106,20 @@ export class ProjectService {
     this.logger.log(`Finding all projects for tenant: ${tenantId}`);
 
     const allProjects = await this.db
-      .select()
+      .select({
+        project: projects,
+        status: projectStatuses,
+        team: teams,
+        lead: users,
+      })
       .from(projects)
+      .leftJoin(projectStatuses, and(eq(projects.statusId, projectStatuses.id), isNull(projectStatuses.deletedAt)))
+      .leftJoin(teams, and(eq(projects.teamId, teams.id), isNull(teams.deletedAt)))
+      .leftJoin(users, and(eq(projects.leadId, users.id), isNull(users.deletedAt)))
       .where(and(eq(projects.tenantId, tenantId), isNull(projects.deletedAt)));
-    
-    return ResponseDTO.map(ProjectResponseDto, allProjects) as ProjectResponseDto[];
+
+    // Transform to response DTOs with related objects
+    return Promise.all(allProjects.map((row) => this.transformToResponseDto(row.project)));
   }
 
   /**
@@ -109,17 +128,25 @@ export class ProjectService {
   async findOne(tenantId: string, projectId: string): Promise<ProjectResponseDto> {
     this.logger.log(`Finding project: ${projectId} for tenant: ${tenantId}`);
 
-    const [project] = await this.db
-      .select()
+    const [result] = await this.db
+      .select({
+        project: projects,
+        status: projectStatuses,
+        team: teams,
+        lead: users,
+      })
       .from(projects)
+      .leftJoin(projectStatuses, and(eq(projects.statusId, projectStatuses.id), isNull(projectStatuses.deletedAt)))
+      .leftJoin(teams, and(eq(projects.teamId, teams.id), isNull(teams.deletedAt)))
+      .leftJoin(users, and(eq(projects.leadId, users.id), isNull(users.deletedAt)))
       .where(and(eq(projects.id, projectId), eq(projects.tenantId, tenantId), isNull(projects.deletedAt)))
       .limit(1);
 
-    if (!project) {
+    if (!result?.project) {
       throw new NotFoundException(`Project not found`);
     }
 
-    return ResponseDTO.map(ProjectResponseDto, project) as ProjectResponseDto;
+    return this.transformToResponseDto(result.project);
   }
 
   /**
@@ -164,7 +191,7 @@ export class ProjectService {
     }
 
     this.logger.log(`Project updated successfully: ${projectId}`);
-    return ResponseDTO.map(ProjectResponseDto, updatedProject) as ProjectResponseDto;
+    return this.transformToResponseDto(updatedProject);
   }
 
   /**
@@ -234,9 +261,7 @@ export class ProjectService {
       const existing = await this.db
         .select()
         .from(projects)
-        .where(
-          and(eq(projects.tenantId, tenantId), eq(projects.identifier, identifier), isNull(projects.deletedAt)),
-        )
+        .where(and(eq(projects.tenantId, tenantId), eq(projects.identifier, identifier), isNull(projects.deletedAt)))
         .limit(1);
 
       if (existing.length === 0) {
@@ -356,5 +381,111 @@ export class ProjectService {
       .where(eq(projectEmails.id, emailLink.id));
 
     this.logger.log(`Email unlinked successfully from project: ${projectId}`);
+  }
+
+  /**
+   * Transform raw project data to response DTO with related objects
+   * Fetches status, team, lead, assignees, and creator in optimized queries
+   */
+  private async transformToResponseDto(project: Project): Promise<ProjectResponseDto> {
+    // Fetch status if statusId exists
+    let status: ProjectStatusDto | null = null;
+    if (project.statusId) {
+      const [statusData] = await this.db
+        .select({
+          id: projectStatuses.id,
+          name: projectStatuses.name,
+          color: projectStatuses.color,
+          order: projectStatuses.order,
+        })
+        .from(projectStatuses)
+        .where(and(eq(projectStatuses.id, project.statusId), isNull(projectStatuses.deletedAt)))
+        .limit(1);
+      status = statusData || null;
+    }
+
+    // Fetch team if teamId exists
+    let team: ProjectTeamDto | null = null;
+    if (project.teamId) {
+      const [teamData] = await this.db
+        .select({
+          id: teams.id,
+          name: teams.name,
+          identifier: teams.identifier,
+          icon: teams.icon,
+        })
+        .from(teams)
+        .where(and(eq(teams.id, project.teamId), isNull(teams.deletedAt)))
+        .limit(1);
+      team = teamData || null;
+    }
+
+    // Fetch lead if leadId exists
+    let lead: ProjectUserDto | null = null;
+    if (project.leadId) {
+      const [leadData] = await this.db
+        .select({
+          id: users.id,
+          displayName: users.displayName,
+          email: users.email,
+          avatarUrl: users.avatarUrl,
+          role: users.role,
+        })
+        .from(users)
+        .where(and(eq(users.id, project.leadId), isNull(users.deletedAt)))
+        .limit(1);
+      lead = leadData || null;
+    }
+
+    // Fetch assignees (all user IDs in the assignees array)
+    let assigneesList: ProjectUserDto[] = [];
+    if (project.assignees && project.assignees.length > 0) {
+      const assigneesData = await this.db
+        .select({
+          id: users.id,
+          displayName: users.displayName,
+          email: users.email,
+          avatarUrl: users.avatarUrl,
+          role: users.role,
+        })
+        .from(users)
+        .where(and(inArray(users.id, project.assignees), isNull(users.deletedAt)));
+      assigneesList = assigneesData;
+    }
+
+    // Fetch creator (createdBy)
+    const [creatorData] = await this.db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+        role: users.role,
+      })
+      .from(users)
+      .where(and(eq(users.id, project.createdBy), isNull(users.deletedAt)))
+      .limit(1);
+
+    if (!creatorData) {
+      throw new NotFoundException('Project creator not found');
+    }
+
+    return {
+      id: project.id,
+      identifier: project.identifier,
+      name: project.name,
+      icon: project.icon,
+      shortSummary: project.shortSummary,
+      description: project.description,
+      priority: project.priority,
+      budget: project.budget,
+      startDate: project.startDate,
+      endDate: project.endDate,
+      status,
+      team,
+      lead,
+      assignees: assigneesList,
+      createdBy: creatorData,
+    };
   }
 }

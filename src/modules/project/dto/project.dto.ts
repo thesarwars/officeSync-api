@@ -102,7 +102,61 @@ export class CreateProjectDto {
 export class UpdateProjectDto extends PartialType(CreateProjectDto) {}
 
 /**
- * Response DTO for project data
+ * Nested DTO for user reference in project response
+ */
+export class ProjectUserDto {
+  @ApiProperty({ description: 'User UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'User display name' })
+  displayName: string;
+
+  @ApiProperty({ description: 'User email' })
+  email: string;
+
+  @ApiPropertyOptional({ description: 'User avatar URL' })
+  avatarUrl?: string | null;
+
+  @ApiProperty({ description: 'User role' })
+  role: string;
+}
+
+/**
+ * Nested DTO for team reference in project response
+ */
+export class ProjectTeamDto {
+  @ApiProperty({ description: 'Team UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Team name' })
+  name: string;
+
+  @ApiProperty({ description: 'Team identifier' })
+  identifier: string;
+
+  @ApiPropertyOptional({ description: 'Team icon' })
+  icon?: string | null;
+}
+
+/**
+ * Nested DTO for status reference in project response
+ */
+export class ProjectStatusDto {
+  @ApiProperty({ description: 'Status UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Status name' })
+  name: string;
+
+  @ApiProperty({ description: 'Status color' })
+  color: string;
+
+  @ApiProperty({ description: 'Status order' })
+  order: number;
+}
+
+/**
+ * Response DTO for project data with related objects
  */
 export class ProjectResponseDto {
   @ApiProperty({ description: 'Project UUID' })
@@ -111,14 +165,8 @@ export class ProjectResponseDto {
   @ApiProperty({ description: 'Project identifier' })
   identifier: string;
 
-  @ApiPropertyOptional({ description: 'Team UUID' })
-  teamId?: string | null;
-
   @ApiProperty({ description: 'Project name' })
   name: string;
-
-  @ApiPropertyOptional({ description: 'Project status UUID (FK to project_statuses)' })
-  statusId?: string | null;
 
   @ApiPropertyOptional({ description: 'Project icon/emoji' })
   icon?: string | null;
@@ -126,11 +174,8 @@ export class ProjectResponseDto {
   @ApiPropertyOptional({ description: 'Short summary of the project' })
   shortSummary?: string | null;
 
-  @ApiPropertyOptional({ description: 'Project lead user UUID' })
-  leadId?: string | null;
-
-  @ApiProperty({ description: 'Array of assignee user UUIDs', type: [String] })
-  assignees: string[];
+  @ApiPropertyOptional({ description: 'Project description' })
+  description?: string | null;
 
   @ApiProperty({ description: 'Project priority', enum: ProjectPriority })
   priority: 'low' | 'medium' | 'high';
@@ -138,26 +183,26 @@ export class ProjectResponseDto {
   @ApiPropertyOptional({ description: 'Project budget' })
   budget?: number | null;
 
-  @ApiPropertyOptional({ description: 'Project description' })
-  description?: string | null;
-
   @ApiPropertyOptional({ description: 'Project start date' })
   startDate?: string | null;
 
   @ApiPropertyOptional({ description: 'Project end date' })
   endDate?: string | null;
 
-  @ApiProperty({ description: 'User UUID who created the project' })
-  createdBy: string;
+  @ApiPropertyOptional({ description: 'Project status object', type: ProjectStatusDto })
+  status?: ProjectStatusDto | null;
 
-  @ApiProperty({ description: 'Creation timestamp' })
-  createdAt: Date;
+  @ApiPropertyOptional({ description: 'Team object', type: ProjectTeamDto })
+  team?: ProjectTeamDto | null;
 
-  @ApiProperty({ description: 'Last update timestamp' })
-  updatedAt: Date;
+  @ApiPropertyOptional({ description: 'Project lead object', type: ProjectUserDto })
+  lead?: ProjectUserDto | null;
 
-  @ApiPropertyOptional({ description: 'Soft deletion timestamp' })
-  deletedAt?: Date | null;
+  @ApiProperty({ description: 'Array of assignee objects', type: [ProjectUserDto] })
+  assignees: ProjectUserDto[];
+
+  @ApiProperty({ description: 'User who created the project', type: ProjectUserDto })
+  createdBy: ProjectUserDto;
 }
 
 /**
