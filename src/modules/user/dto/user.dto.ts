@@ -149,6 +149,12 @@ export class UserResponseDto {
   @ApiProperty({ description: 'User role', enum: UserRole })
   role: 'owner' | 'admin' | 'manager' | 'member';
 
+  @ApiProperty({ description: 'Number of projects assigned to this user' })
+  assignedProjectsCount: number;
+
+  @ApiProperty({ description: 'Number of tasks assigned to this user' })
+  assignedTasksCount: number;
+
   @ApiPropertyOptional({ description: 'Last seen timestamp' })
   lastSeenAt?: Date | null;
 

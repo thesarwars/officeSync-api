@@ -19,7 +19,7 @@ import {
 } from './dto/onboarding.dto';
 import type { UserPayload } from '../auth/dto/auth.dto';
 import type { Tenant } from '../tenant/schema/tenant.schema';
-import type { Team } from '../team/schema/team.schema';
+import type { TeamResponseDto } from '../team/dto/team.dto';
 import type { Invite } from '../invite/schema/invite.schema';
 
 /**
@@ -73,7 +73,7 @@ export class OnboardingService {
    * Step 2: Create initial team (optional)
    * Note: Controller validates that tenantId is not null before calling this
    */
-  async createInitialTeam(user: UserPayload, dto: CreateTeamDto): Promise<Team> {
+  async createInitialTeam(user: UserPayload, dto: CreateTeamDto): Promise<TeamResponseDto> {
     // Safe: Controller validates tenantId is not null before calling this method
     if (!user.tenantId) {
       throw new BadRequestException('User must have a tenant to create a team');

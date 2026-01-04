@@ -50,7 +50,27 @@ export class UpdateTeamDto {
 }
 
 /**
- * Response DTO for team data
+ * Nested DTO for user reference in team
+ */
+export class TeamUserDto {
+  @ApiProperty({ description: 'User UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'User display name' })
+  displayName: string;
+
+  @ApiProperty({ description: 'User email' })
+  email: string;
+
+  @ApiPropertyOptional({ description: 'User avatar URL' })
+  avatarUrl?: string | null;
+
+  @ApiProperty({ description: 'User role' })
+  role: string;
+}
+
+/**
+ * Response DTO for team data with related objects
  */
 export class TeamResponseDto {
   @ApiProperty({ description: 'Team UUID' })
@@ -65,8 +85,17 @@ export class TeamResponseDto {
   @ApiPropertyOptional({ description: 'Team icon' })
   icon?: string | null;
 
-  @ApiProperty({ description: 'Creator user UUID' })
-  createdBy: string;
+  @ApiProperty({ description: 'Creator user', type: TeamUserDto })
+  creator: TeamUserDto;
+
+  @ApiProperty({ description: 'Number of team members' })
+  memberCount: number;
+
+  @ApiProperty({ description: 'Number of projects assigned to this team' })
+  projectCount: number;
+
+  @ApiProperty({ description: 'Number of tasks assigned to this team' })
+  taskCount: number;
 
   @ApiProperty({ description: 'Creation timestamp' })
   createdAt: Date;
@@ -107,35 +136,24 @@ export class UpdateTeamMemberDto {
 }
 
 /**
- * Response DTO for team member data
+ * Response DTO for team member data with related objects
  */
 export class TeamMemberResponseDto {
   @ApiProperty({ description: 'Team member UUID' })
   id: string;
 
-  @ApiProperty({ description: 'Team UUID' })
-  teamId: string;
-
-  @ApiProperty({ description: 'User UUID' })
-  userId: string;
+  @ApiProperty({ description: 'User', type: TeamUserDto })
+  user: TeamUserDto;
 
   @ApiProperty({ description: 'Team member role', enum: TeamMemberRole })
   role: 'lead' | 'member';
 
+  @ApiProperty({ description: 'Number of projects assigned to this member' })
+  assignedProjectsCount: number;
+
+  @ApiProperty({ description: 'Number of tasks assigned to this member' })
+  assignedTasksCount: number;
+
   @ApiProperty({ description: 'Join timestamp' })
   joinedAt: Date;
-
-  @ApiProperty({ description: 'Creation timestamp' })
-  createdAt: Date;
-
-  @ApiProperty({ description: 'Last update timestamp' })
-  updatedAt: Date;
-}
-
-/**
- * Response DTO for team with member count
- */
-export class TeamWithMembersCountDto extends TeamResponseDto {
-  @ApiProperty({ description: 'Number of team members' })
-  memberCount: number;
 }

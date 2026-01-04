@@ -32,7 +32,8 @@ export class UserController {
     type: [UserResponseDto],
   })
   async findAll(@CurrentTenant() tenantId: string): Promise<UserResponseDto[]> {
-    return this.service.findAll(tenantId);
+    const users = await this.service.findAll(tenantId);
+    return this.service.transformManyToDtos(users);
   }
 
   /**
@@ -51,7 +52,8 @@ export class UserController {
   })
   @ApiResponse({ status: 404, description: 'Member not found' })
   async findOne(@Param('id') userId: string, @CurrentTenant() tenantId: string): Promise<UserResponseDto> {
-    return this.service.findByIdOrFail(userId, tenantId);
+    const user = await this.service.findByIdOrFail(userId, tenantId);
+    return this.service.transformToDto(user);
   }
 
   /**
@@ -78,7 +80,8 @@ export class UserController {
     @CurrentUser() currentUser: JwtPayload,
     @Body() updateDto: UpdateUserDto,
   ): Promise<UserResponseDto> {
-    return this.service.update(userId, tenantId, updateDto, currentUser.role);
+    const user = await this.service.update(userId, tenantId, updateDto, currentUser.role);
+    return this.service.transformToDto(user);
   }
 
   /**
@@ -118,7 +121,8 @@ export class UserController {
     @CurrentUser() currentUser: JwtPayload,
     @CurrentTenant() tenantId: string,
   ): Promise<UserResponseDto> {
-    return this.service.findByIdOrFail(currentUser.id, tenantId);
+    const user = await this.service.findByIdOrFail(currentUser.id, tenantId);
+    return this.service.transformToDto(user);
   }
 
   /**
@@ -144,7 +148,8 @@ export class UserController {
     // Remove role from update if present - users can't change their own role
     const { ...profileUpdate } = updateDto;
 
-    return this.service.update(currentUser.id, tenantId, profileUpdate, currentUser.role);
+    const user = await this.service.update(currentUser.id, tenantId, profileUpdate, currentUser.role);
+    return this.service.transformToDto(user);
   }
 
   /**

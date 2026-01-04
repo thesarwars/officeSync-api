@@ -1,10 +1,12 @@
 import { Injectable, Inject, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
-import { eq, and, isNull } from 'drizzle-orm';
+import { eq, and, isNull, inArray, or, sql } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { Logger } from 'nestjs-pino';
 import { users, userPreferences, User, UserPreferences, InsertUser } from './schema/user.schema';
-import { UpdateUserDto, UpdateUserPreferencesDto, UserRole } from './dto/user.dto';
+import { UpdateUserDto, UpdateUserPreferencesDto, UserRole, UserResponseDto } from './dto/user.dto';
+import { projects } from '../project/schema/project.schema';
+import { tasks } from '../task/schema/task.schema';
 
 /**
  * User Service
@@ -362,5 +364,144 @@ export class UserService {
 
     this.logger.log(`User created successfully: ${newUser.id}`);
     return newUser;
+  }
+
+  // ==================== TRANSFORMATION METHODS ====================
+
+  /**
+   * Transform user to DTO with assignment counts (single user)
+   */
+  async transformToDto(user: User): Promise<UserResponseDto> {
+    const [
+      [projectCountResult],
+      [taskCountResult],
+    ] = await Promise.all([
+      // Count projects where user is in assignees array or is lead
+      this.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(projects)
+        .where(
+          and(
+            or(
+              sql`${projects.assignees} @> ARRAY[${user.id}]::uuid[]`,
+              eq(projects.leadId, user.id)
+            ),
+            isNull(projects.deletedAt)
+          )
+        ),
+      
+      // Count tasks where user is in assignees array
+      this.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(tasks)
+        .where(
+          and(
+            sql`${tasks.assignees} @> ARRAY[${user.id}]::uuid[]`,
+            isNull(tasks.deletedAt)
+          )
+        ),
+    ]);
+
+    return {
+      id: user.id,
+      tenantId: user.tenantId,
+      msUserId: user.msUserId,
+      email: user.email,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      role: user.role,
+      assignedProjectsCount: projectCountResult?.count || 0,
+      assignedTasksCount: taskCountResult?.count || 0,
+      lastSeenAt: user.lastSeenAt,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    };
+  }
+
+  /**
+   * Transform multiple users to DTOs with assignment counts (batch optimized)
+   */
+  async transformManyToDtos(users: User[]): Promise<UserResponseDto[]> {
+    if (users.length === 0) {
+      return [];
+    }
+
+    const userIds = users.map(u => u.id);
+
+    // Batch fetch assignment counts for all users
+    const [
+      projectCounts,
+      taskCounts,
+    ] = await Promise.all([
+      // Count projects per user (using array operations + GROUP BY)
+      this.db
+        .select({
+          userId: sql<string>`unnest(${projects.assignees})`.as('user_id'),
+          count: sql<number>`count(*)::int`,
+        })
+        .from(projects)
+        .where(
+          and(
+            sql`${projects.assignees} && ARRAY[${sql.join(userIds.map(id => sql`${id}::uuid`), sql`, `)}]`,
+            isNull(projects.deletedAt)
+          )
+        )
+        .groupBy(sql`unnest(${projects.assignees})`)
+        .then(results => {
+          // Also count projects where user is lead
+          return this.db
+            .select({
+              userId: projects.leadId,
+              count: sql<number>`count(*)::int`,
+            })
+            .from(projects)
+            .where(
+              and(
+                inArray(projects.leadId, userIds),
+                isNull(projects.deletedAt)
+              )
+            )
+            .groupBy(projects.leadId)
+            .then(leadCounts => {
+              // Merge assignee counts and lead counts
+              const countMap = new Map<string, number>();
+              results.forEach(r => countMap.set(r.userId, (countMap.get(r.userId) || 0) + r.count));
+              leadCounts.forEach(r => countMap.set(r.userId!, (countMap.get(r.userId!) || 0) + r.count));
+              return countMap;
+            });
+        }),
+      
+      // Count tasks per user (using array operations + GROUP BY)
+      this.db
+        .select({
+          userId: sql<string>`unnest(${tasks.assignees})`.as('user_id'),
+          count: sql<number>`count(*)::int`,
+        })
+        .from(tasks)
+        .where(
+          and(
+            sql`${tasks.assignees} && ARRAY[${sql.join(userIds.map(id => sql`${id}::uuid`), sql`, `)}]`,
+            isNull(tasks.deletedAt)
+          )
+        )
+        .groupBy(sql`unnest(${tasks.assignees})`)
+        .then(results => new Map(results.map(r => [r.userId, r.count]))),
+    ]);
+
+    // Transform all users with cached counts
+    return users.map(user => ({
+      id: user.id,
+      tenantId: user.tenantId,
+      msUserId: user.msUserId,
+      email: user.email,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      role: user.role,
+      assignedProjectsCount: projectCounts.get(user.id) || 0,
+      assignedTasksCount: taskCounts.get(user.id) || 0,
+      lastSeenAt: user.lastSeenAt,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    }));
   }
 }
