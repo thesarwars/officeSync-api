@@ -32,7 +32,27 @@ export class CreateActivityDto {
 }
 
 /**
- * Response DTO for activity data
+ * Nested DTO for user reference in activity
+ */
+export class ActivityUserDto {
+  @ApiProperty({ description: 'User UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'User display name' })
+  displayName: string;
+
+  @ApiProperty({ description: 'User email' })
+  email: string;
+
+  @ApiPropertyOptional({ description: 'User avatar URL' })
+  avatarUrl?: string | null;
+
+  @ApiProperty({ description: 'User role' })
+  role: string;
+}
+
+/**
+ * Response DTO for activity data with related objects
  */
 export class ActivityResponseDto {
   @ApiProperty({ description: 'Activity UUID' })
@@ -47,18 +67,12 @@ export class ActivityResponseDto {
   @ApiProperty({ description: 'Action performed' })
   action: string;
 
-  @ApiProperty({ description: 'Actor user UUID' })
-  actorId: string;
+  @ApiProperty({ description: 'Actor user', type: ActivityUserDto })
+  actor: ActivityUserDto;
 
   @ApiPropertyOptional({ description: 'Additional payload data' })
   payload?: Record<string, any> | null;
 
   @ApiProperty({ description: 'Creation timestamp' })
   createdAt: Date;
-
-  @ApiProperty({ description: 'Last update timestamp' })
-  updatedAt: Date;
-
-  @ApiPropertyOptional({ description: 'Soft deletion timestamp' })
-  deletedAt?: Date | null;
 }
