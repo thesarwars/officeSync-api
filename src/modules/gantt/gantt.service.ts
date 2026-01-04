@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException, Inject } from '@nestjs/common';
-import { eq, and, isNull } from 'drizzle-orm';
+import { eq, and, isNull, inArray } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import {
@@ -9,8 +9,8 @@ import {
   type GanttLabelEvent,
 } from './schema/gantt.schema';
 import { tasks } from '../task/schema/task.schema';
-import { taskStatuses } from '../settings/schema/settings.schema';
-import { projectLabels } from '../settings/schema/settings.schema';
+import { taskStatuses, projectLabels } from '../settings/schema/settings.schema';
+import { users } from '../user/schema/user.schema';
 import {
   UpdateGanttTaskDurationDto,
   GanttTaskResponseDto,
@@ -219,7 +219,7 @@ export class GanttService {
       })
       .returning();
 
-    return this.mapGanttLabelEventToDto(event);
+    return this.transformLabelEventToDto(event);
   }
 
   /**
@@ -242,7 +242,7 @@ export class GanttService {
         ),
       );
 
-    return events.map((event) => this.mapGanttLabelEventToDto(event));
+    return this.transformManyLabelEventsToDtos(events);
   }
 
   /**
@@ -283,7 +283,7 @@ export class GanttService {
       .where(eq(ganttLabelEvents.id, eventId))
       .returning();
 
-    return this.mapGanttLabelEventToDto(updated);
+    return this.transformLabelEventToDto(updated);
   }
 
   /**
@@ -321,19 +321,132 @@ export class GanttService {
   }
 
   // ============================================================
-  // Mappers
+  // Transformation Methods
   // ============================================================
 
-  private mapGanttLabelEventToDto(event: GanttLabelEvent): GanttLabelEventResponseDto {
+  /**
+   * Transform single gantt label event to DTO with related objects
+   */
+  private async transformLabelEventToDto(event: GanttLabelEvent): Promise<GanttLabelEventResponseDto> {
+    // Fetch creator and label in parallel
+    const [creatorData, labelData] = await Promise.all([
+      // Fetch creator
+      this.db
+        .select({
+          id: users.id,
+          displayName: users.displayName,
+          email: users.email,
+          avatarUrl: users.avatarUrl,
+          role: users.role,
+        })
+        .from(users)
+        .where(and(eq(users.id, event.createdBy), isNull(users.deletedAt)))
+        .limit(1)
+        .then(results => results[0]),
+      
+      // Fetch label
+      this.db
+        .select({
+          id: projectLabels.id,
+          name: projectLabels.name,
+          color: projectLabels.color,
+          icon: projectLabels.icon,
+        })
+        .from(projectLabels)
+        .where(and(eq(projectLabels.id, event.labelId), isNull(projectLabels.deletedAt)))
+        .limit(1)
+        .then(results => results[0]),
+    ]);
+
+    if (!creatorData) {
+      throw new NotFoundException('Creator user not found');
+    }
+
+    if (!labelData) {
+      throw new NotFoundException('Label not found');
+    }
+
     return {
       id: event.id,
       projectId: event.projectId,
-      labelId: event.labelId,
+      label: labelData,
       activeFrom: event.activeFrom,
       activeTo: event.activeTo,
-      createdBy: event.createdBy,
+      creator: creatorData,
       createdAt: event.createdAt,
       updatedAt: event.updatedAt,
     };
+  }
+
+  /**
+   * Transform multiple gantt label events to DTOs with related objects (batch optimized)
+   */
+  private async transformManyLabelEventsToDtos(events: GanttLabelEvent[]): Promise<GanttLabelEventResponseDto[]> {
+    if (events.length === 0) {
+      return [];
+    }
+
+    // Collect unique creator IDs and label IDs
+    const creatorIds = [...new Set(events.map(e => e.createdBy))];
+    const labelIds = [...new Set(events.map(e => e.labelId))];
+
+    // Batch fetch creators and labels in parallel
+    const [creatorsData, labelsData] = await Promise.all([
+      // Fetch all creators
+      this.db
+        .select({
+          id: users.id,
+          displayName: users.displayName,
+          email: users.email,
+          avatarUrl: users.avatarUrl,
+          role: users.role,
+        })
+        .from(users)
+        .where(and(inArray(users.id, creatorIds), isNull(users.deletedAt))),
+      
+      // Fetch all labels
+      this.db
+        .select({
+          id: projectLabels.id,
+          name: projectLabels.name,
+          color: projectLabels.color,
+          icon: projectLabels.icon,
+        })
+        .from(projectLabels)
+        .where(and(inArray(projectLabels.id, labelIds), isNull(projectLabels.deletedAt))),
+    ]);
+
+    // Create lookup maps
+    const creatorMap = new Map(creatorsData.map(u => [u.id, u]));
+    const labelMap = new Map(labelsData.map(l => [l.id, l]));
+
+    // Transform all events with cached data
+    return events.map(event => {
+      const creatorData = creatorMap.get(event.createdBy);
+      const labelData = labelMap.get(event.labelId);
+
+      if (!creatorData || !labelData) {
+        throw new NotFoundException(`Missing creator or label for event ${event.id}`);
+      }
+
+      return {
+        id: event.id,
+        projectId: event.projectId,
+        label: labelData,
+        activeFrom: event.activeFrom,
+        activeTo: event.activeTo,
+        creator: creatorData,
+        createdAt: event.createdAt,
+        updatedAt: event.updatedAt,
+      };
+    });
+  }
+
+  /**
+   * @deprecated Use transformLabelEventToDto instead
+   */
+  private mapGanttLabelEventToDto(event: GanttLabelEvent): GanttLabelEventResponseDto {
+    // This method is now async and should not be used
+    throw new Error('Use transformLabelEventToDto instead');
   }
 }

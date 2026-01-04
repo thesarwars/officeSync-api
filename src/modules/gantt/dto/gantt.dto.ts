@@ -2,6 +2,43 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsNotEmpty, IsUUID, IsDateString } from 'class-validator';
 
 /**
+ * Nested DTO for user reference in gantt
+ */
+export class GanttUserDto {
+  @ApiProperty({ description: 'User UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'User display name' })
+  displayName: string;
+
+  @ApiProperty({ description: 'User email' })
+  email: string;
+
+  @ApiPropertyOptional({ description: 'User avatar URL' })
+  avatarUrl?: string | null;
+
+  @ApiProperty({ description: 'User role' })
+  role: string;
+}
+
+/**
+ * Nested DTO for label reference in gantt
+ */
+export class GanttLabelDto {
+  @ApiProperty({ description: 'Label UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Label name' })
+  name: string;
+
+  @ApiProperty({ description: 'Label color' })
+  color: string;
+
+  @ApiPropertyOptional({ description: 'Label icon' })
+  icon?: string | null;
+}
+
+/**
  * DTO for updating task duration in gantt chart
  */
 export class UpdateGanttTaskDurationDto {
@@ -144,7 +181,7 @@ export class GanttChartResponseDto {
 }
 
 /**
- * DTO for single label event response (for CRUD operations)
+ * DTO for single label event response with related objects (for CRUD operations)
  */
 export class GanttLabelEventResponseDto {
   @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
@@ -153,8 +190,8 @@ export class GanttLabelEventResponseDto {
   @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
   projectId: string;
 
-  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
-  labelId: string;
+  @ApiProperty({ description: 'Label', type: GanttLabelDto })
+  label: GanttLabelDto;
 
   @ApiProperty({ example: '2024-01-15T09:00:00Z' })
   activeFrom: Date;
@@ -162,8 +199,8 @@ export class GanttLabelEventResponseDto {
   @ApiProperty({ example: '2024-01-20T17:00:00Z' })
   activeTo: Date;
 
-  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
-  createdBy: string;
+  @ApiProperty({ description: 'Creator user', type: GanttUserDto })
+  creator: GanttUserDto;
 
   @ApiProperty({ example: '2024-01-10T10:00:00Z' })
   createdAt: Date;
