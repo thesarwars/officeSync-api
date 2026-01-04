@@ -5,7 +5,8 @@ import type { Database } from '../../core/db';
 import { Logger } from 'nestjs-pino';
 import { invites, Invite } from './schema/invite.schema';
 import { users } from '../../schema';
-import { CreateInviteDto, InviteStatusResponseDto } from './dto/invite.dto';
+import { teams } from '../team/schema/team.schema';
+import { CreateInviteDto, InviteStatusResponseDto, InviteResponseDto, InviteUserDto, InviteTeamDto } from './dto/invite.dto';
 import { UserRole } from '../user/dto/user.dto';
 import { randomBytes } from 'crypto';
 import { MailerService } from '../mailer/mailer.service';
@@ -392,5 +393,133 @@ export class InviteService {
 
     this.logger.log(`Expired ${result.length} old invitations`);
     return result.length;
+  }
+
+  // ==================== TRANSFORMATION METHODS ====================
+
+  /**
+   * Transform invite to DTO with related objects (single invite)
+   */
+  async transformToDto(invite: Invite): Promise<InviteResponseDto> {
+    // Fetch inviter and team (if applicable) in parallel
+    const [inviterData, teamData] = await Promise.all([
+      // Fetch inviter
+      this.db
+        .select({
+          id: users.id,
+          displayName: users.displayName,
+          email: users.email,
+          avatarUrl: users.avatarUrl,
+          role: users.role,
+        })
+        .from(users)
+        .where(and(eq(users.id, invite.inviterId), isNull(users.deletedAt)))
+        .limit(1)
+        .then(results => results[0]),
+      
+      // Fetch team if teamId exists
+      invite.teamId
+        ? this.db
+            .select({
+              id: teams.id,
+              name: teams.name,
+              identifier: teams.identifier,
+              icon: teams.icon,
+            })
+            .from(teams)
+            .where(and(eq(teams.id, invite.teamId), isNull(teams.deletedAt)))
+            .limit(1)
+            .then(results => results[0] as InviteTeamDto | undefined || null)
+        : Promise.resolve(null as InviteTeamDto | null),
+    ]);
+
+    if (!inviterData) {
+      throw new NotFoundException('Inviter user not found');
+    }
+
+    return {
+      id: invite.id,
+      email: invite.email,
+      tenantRole: invite.tenantRole,
+      team: teamData || null,
+      teamRole: invite.teamRole,
+      inviter: inviterData,
+      token: invite.token,
+      status: invite.status,
+      expiresAt: invite.expiresAt,
+      emailSentCount: invite.emailSentCount,
+      lastEmailSentAt: invite.lastEmailSentAt,
+      createdAt: invite.createdAt,
+      updatedAt: invite.updatedAt,
+    };
+  }
+
+  /**
+   * Transform multiple invites to DTOs with related objects (batch optimized)
+   */
+  async transformManyToDtos(invites: Invite[]): Promise<InviteResponseDto[]> {
+    if (invites.length === 0) {
+      return [];
+    }
+
+    // Collect unique inviter IDs and team IDs
+    const inviterIds = [...new Set(invites.map(inv => inv.inviterId))];
+    const teamIds = [...new Set(invites.map(inv => inv.teamId).filter(Boolean))] as string[];
+
+    // Batch fetch inviters and teams in parallel
+    const [invitersData, teamsData] = await Promise.all([
+      // Fetch all inviters
+      this.db
+        .select({
+          id: users.id,
+          displayName: users.displayName,
+          email: users.email,
+          avatarUrl: users.avatarUrl,
+          role: users.role,
+        })
+        .from(users)
+        .where(and(inArray(users.id, inviterIds), isNull(users.deletedAt))),
+      
+      // Fetch all teams (if any)
+      teamIds.length > 0
+        ? this.db
+            .select({
+              id: teams.id,
+              name: teams.name,
+              identifier: teams.identifier,
+              icon: teams.icon,
+            })
+            .from(teams)
+            .where(and(inArray(teams.id, teamIds), isNull(teams.deletedAt)))
+        : Promise.resolve([] as InviteTeamDto[]),
+    ]);
+
+    // Create lookup maps
+    const inviterMap = new Map(invitersData.map(u => [u.id, u]));
+    const teamMap = new Map(teamsData.map(t => [t.id, t]));
+
+    // Transform all invites with cached data
+    return invites.map(invite => {
+      const inviterData = inviterMap.get(invite.inviterId);
+      if (!inviterData) {
+        throw new NotFoundException(`Inviter not found for invite ${invite.id}`);
+      }
+
+      return {
+        id: invite.id,
+        email: invite.email,
+        tenantRole: invite.tenantRole,
+        team: invite.teamId ? (teamMap.get(invite.teamId) || null) : null,
+        teamRole: invite.teamRole,
+        inviter: inviterData,
+        token: invite.token,
+        status: invite.status,
+        expiresAt: invite.expiresAt,
+        emailSentCount: invite.emailSentCount,
+        lastEmailSentAt: invite.lastEmailSentAt,
+        createdAt: invite.createdAt,
+        updatedAt: invite.updatedAt,
+      };
+    });
   }
 }

@@ -5,6 +5,43 @@ import { TeamMemberRole } from '../../team/dto/team.dto';
 import { InviteStatus } from '../invite.constants';
 
 /**
+ * Nested DTO for user reference in invite
+ */
+export class InviteUserDto {
+  @ApiProperty({ description: 'User UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'User display name' })
+  displayName: string;
+
+  @ApiProperty({ description: 'User email' })
+  email: string;
+
+  @ApiPropertyOptional({ description: 'User avatar URL' })
+  avatarUrl?: string | null;
+
+  @ApiProperty({ description: 'User role' })
+  role: string;
+}
+
+/**
+ * Nested DTO for team reference in invite
+ */
+export class InviteTeamDto {
+  @ApiProperty({ description: 'Team UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Team name' })
+  name: string;
+
+  @ApiProperty({ description: 'Team identifier' })
+  identifier: string;
+
+  @ApiPropertyOptional({ description: 'Team icon' })
+  icon?: string | null;
+}
+
+/**
  * Re-export InviteStatus for convenience
  */
 export { InviteStatus };
@@ -52,7 +89,7 @@ export class AcceptInviteDto {
 }
 
 /**
- * Response DTO for invite data
+ * Response DTO for invite data with related objects
  */
 export class InviteResponseDto {
   @ApiProperty({ description: 'Invite UUID' })
@@ -64,14 +101,14 @@ export class InviteResponseDto {
   @ApiProperty({ description: 'Tenant role', enum: UserRole })
   tenantRole: string;
 
-  @ApiPropertyOptional({ description: 'Team UUID' })
-  teamId?: string | null;
+  @ApiPropertyOptional({ description: 'Team', type: InviteTeamDto })
+  team?: InviteTeamDto | null;
 
   @ApiPropertyOptional({ description: 'Team role', enum: TeamMemberRole })
   teamRole?: string | null;
 
-  @ApiProperty({ description: 'Inviter user UUID' })
-  inviterId: string;
+  @ApiProperty({ description: 'Inviter user', type: InviteUserDto })
+  inviter: InviteUserDto;
 
   @ApiProperty({ description: 'Invitation token' })
   token: string;

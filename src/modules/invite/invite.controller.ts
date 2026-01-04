@@ -56,7 +56,8 @@ export class InviteController {
     @CurrentUser() user: JwtPayload,
     @Body() createDto: CreateInviteDto,
   ): Promise<InviteResponseDto> {
-    return this.service.create(tenantId, user.id, createDto);
+    const invite = await this.service.create(tenantId, user.id, createDto);
+    return this.service.transformToDto(invite);
   }
 
   /**
@@ -66,7 +67,8 @@ export class InviteController {
   @ApiOperation({ summary: 'List all invites', description: 'Get all invitations for the tenant' })
   @ApiResponse({ status: 200, description: 'Invites retrieved successfully', type: [InviteResponseDto] })
   async findAll(@CurrentTenant() tenantId: string): Promise<InviteResponseDto[]> {
-    return this.service.findAll(tenantId);
+    const invites = await this.service.findAll(tenantId);
+    return this.service.transformManyToDtos(invites);
   }
 
   /**
@@ -76,7 +78,8 @@ export class InviteController {
   @ApiOperation({ summary: 'List pending invites', description: 'Get pending invitations for the tenant' })
   @ApiResponse({ status: 200, description: 'Pending invites retrieved successfully', type: [InviteResponseDto] })
   async findPending(@CurrentTenant() tenantId: string): Promise<InviteResponseDto[]> {
-    return this.service.findPending(tenantId);
+    const invites = await this.service.findPending(tenantId);
+    return this.service.transformManyToDtos(invites);
   }
 
   /**
@@ -155,22 +158,23 @@ export class InviteController {
     @CurrentUser() user: JwtPayload,
   ): Promise<InviteResponseDto> {
     // Get the invitation to check permissions
-    const invitations = await this.service.findAll(tenantId);
-    const invitation = invitations.find((inv) => inv.id === inviteId);
+    const rawInvitations = await this.service.findAll(tenantId);
+    const rawInvitation = rawInvitations.find((inv) => inv.id === inviteId);
 
-    if (!invitation) {
+    if (!rawInvitation) {
       throw new NotFoundException('Invitation not found');
     }
 
     // Check if user is admin, owner, or the inviter
     const isAdminOrOwner = user.role === 'admin' || user.role === 'owner';
-    const isInviter = invitation.inviterId === user.id;
+    const isInviter = rawInvitation.inviterId === user.id;
 
     if (!isAdminOrOwner && !isInviter) {
       throw new ForbiddenException('You do not have permission to resend this invitation');
     }
 
-    return this.service.resendInvitationEmail(inviteId, tenantId);
+    const invite = await this.service.resendInvitationEmail(inviteId, tenantId);
+    return this.service.transformToDto(invite);
   }
 
   /**
