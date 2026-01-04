@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException, ForbiddenException, Inject } from '@nestjs/common';
-import { eq, and, isNull, desc } from 'drizzle-orm';
+import { eq, and, isNull, desc, inArray } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import {
@@ -24,7 +24,11 @@ import {
   CreateProjectUpdateDto,
   UpdateProjectUpdateDto,
   ProjectUpdateResponseDto,
+  ContentUserDto,
+  ProjectUpdateTypeDto,
 } from './dto/content.dto';
+import { users } from '../user/schema/user.schema';
+import { projectUpdateTypes } from '../settings/schema/settings.schema';
 
 /**
  * Content Service
@@ -59,11 +63,12 @@ export class ContentService {
       })
       .returning();
 
-    return this.mapCommentToDto(comment);
+    return this.transformCommentToDto(comment);
   }
 
   /**
    * Get all comments for a project or task
+   * Optimized: Batch fetches all users (authors + mentions) in a single query
    */
   async getComments(entityType: 'project' | 'task', entityId: string): Promise<CommentResponseDto[]> {
     const result = await this.db
@@ -72,7 +77,43 @@ export class ContentService {
       .where(and(eq(comments.entityType, entityType), eq(comments.entityId, entityId), isNull(comments.deletedAt)))
       .orderBy(desc(comments.createdAt));
 
-    return result.map((comment) => this.mapCommentToDto(comment));
+    if (result.length === 0) {
+      return [];
+    }
+
+    // Collect all unique user IDs (authors + mentions)
+    const userIds = new Set<string>();
+    result.forEach((comment) => {
+      userIds.add(comment.authorId);
+      comment.mentions?.forEach((mentionId) => userIds.add(mentionId));
+    });
+
+    // Batch fetch all users once
+    const usersData = await this.db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+        role: users.role,
+      })
+      .from(users)
+      .where(and(inArray(users.id, Array.from(userIds)), isNull(users.deletedAt)));
+
+    const userMap = new Map(usersData.map((u) => [u.id, u]));
+
+    // Transform comments with cached user data
+    return result.map((comment) => ({
+      id: comment.id,
+      entityType: comment.entityType,
+      entityId: comment.entityId,
+      author: userMap.get(comment.authorId)!,
+      parentId: comment.parentId,
+      body: comment.body,
+      mentions: comment.mentions?.map((m) => userMap.get(m)).filter(Boolean) as ContentUserDto[] || [],
+      createdAt: comment.createdAt,
+      updatedAt: comment.updatedAt,
+    }));
   }
 
   /**
@@ -102,7 +143,7 @@ export class ContentService {
       .where(eq(comments.id, commentId))
       .returning();
 
-    return this.mapCommentToDto(updated);
+    return this.transformCommentToDto(updated);
   }
 
   /**
@@ -149,7 +190,7 @@ export class ContentService {
       })
       .returning();
 
-    return this.mapNoteToDto(note);
+    return this.transformNoteToDto(note);
   }
 
   /**
@@ -162,7 +203,7 @@ export class ContentService {
       .where(and(eq(notes.entityType, entityType), eq(notes.entityId, entityId), isNull(notes.deletedAt)))
       .orderBy(desc(notes.createdAt));
 
-    return result.map((note) => this.mapNoteToDto(note));
+    return Promise.all(result.map((note) => this.transformNoteToDto(note)));
   }
 
   /**
@@ -191,7 +232,7 @@ export class ContentService {
       .where(eq(notes.id, noteId))
       .returning();
 
-    return this.mapNoteToDto(updated);
+    return this.transformNoteToDto(updated);
   }
 
   /**
@@ -247,7 +288,7 @@ export class ContentService {
       })
       .returning();
 
-    return this.mapFileToDto(file);
+    return this.transformFileToDto(file);
   }
 
   /**
@@ -262,7 +303,7 @@ export class ContentService {
       .where(and(condition, isNull(files.deletedAt)))
       .orderBy(desc(files.createdAt));
 
-    return result.map((file) => this.mapFileToDto(file));
+    return Promise.all(result.map((file) => this.transformFileToDto(file)));
   }
 
   /**
@@ -308,7 +349,7 @@ export class ContentService {
       })
       .returning();
 
-    return this.mapProjectUpdateToDto(update);
+    return this.transformProjectUpdateToDto(update);
   }
 
   /**
@@ -321,7 +362,7 @@ export class ContentService {
       .where(and(eq(projectUpdates.projectId, projectId), isNull(projectUpdates.deletedAt)))
       .orderBy(desc(projectUpdates.createdAt));
 
-    return result.map((update) => this.mapProjectUpdateToDto(update));
+    return Promise.all(result.map((update) => this.transformProjectUpdateToDto(update)));
   }
 
   /**
@@ -355,7 +396,7 @@ export class ContentService {
       .where(eq(projectUpdates.id, updateId))
       .returning();
 
-    return this.mapProjectUpdateToDto(updated);
+    return this.transformProjectUpdateToDto(updated);
   }
 
   /**
@@ -380,59 +421,168 @@ export class ContentService {
   }
 
   // ============================================================
-  // Mappers
+  // Transform Methods - Fetch related objects
   // ============================================================
 
-  private mapCommentToDto(comment: Comment): CommentResponseDto {
+  /**
+   * Transform comment to DTO with related objects
+   */
+  private async transformCommentToDto(comment: Comment): Promise<CommentResponseDto> {
+    // Fetch author
+    const [authorData] = await this.db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+        role: users.role,
+      })
+      .from(users)
+      .where(and(eq(users.id, comment.authorId), isNull(users.deletedAt)))
+      .limit(1);
+
+    if (!authorData) {
+      throw new NotFoundException('Comment author not found');
+    }
+
+    // Fetch mentioned users
+    let mentionedUsers: ContentUserDto[] = [];
+    if (comment.mentions && comment.mentions.length > 0) {
+      const mentionData = await this.db
+        .select({
+          id: users.id,
+          displayName: users.displayName,
+          email: users.email,
+          avatarUrl: users.avatarUrl,
+          role: users.role,
+        })
+        .from(users)
+        .where(and(inArray(users.id, comment.mentions), isNull(users.deletedAt)));
+      mentionedUsers = mentionData;
+    }
+
     return {
       id: comment.id,
       entityType: comment.entityType,
       entityId: comment.entityId,
-      authorId: comment.authorId,
+      author: authorData,
       parentId: comment.parentId,
       body: comment.body,
-      mentions: comment.mentions,
+      mentions: mentionedUsers,
       createdAt: comment.createdAt,
       updatedAt: comment.updatedAt,
     };
   }
 
-  private mapNoteToDto(note: Note): NoteResponseDto {
+  /**
+   * Transform note to DTO with related objects
+   */
+  private async transformNoteToDto(note: Note): Promise<NoteResponseDto> {
+    // Fetch author
+    const [authorData] = await this.db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+        role: users.role,
+      })
+      .from(users)
+      .where(and(eq(users.id, note.authorId), isNull(users.deletedAt)))
+      .limit(1);
+
+    if (!authorData) {
+      throw new NotFoundException('Note author not found');
+    }
+
     return {
       id: note.id,
       entityType: note.entityType,
       entityId: note.entityId,
-      authorId: note.authorId,
+      author: authorData,
       body: note.body,
       createdAt: note.createdAt,
       updatedAt: note.updatedAt,
     };
   }
 
-  private mapFileToDto(file: File): FileResponseDto {
+  /**
+   * Transform file to DTO with related objects
+   */
+  private async transformFileToDto(file: File): Promise<FileResponseDto> {
+    // Fetch uploader
+    const [uploaderData] = await this.db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+        role: users.role,
+      })
+      .from(users)
+      .where(and(eq(users.id, file.uploaderId), isNull(users.deletedAt)))
+      .limit(1);
+
+    if (!uploaderData) {
+      throw new NotFoundException('File uploader not found');
+    }
+
     return {
       id: file.id,
-      uploaderId: file.uploaderId,
+      uploader: uploaderData,
       url: file.url,
       key: file.key,
       bucket: file.bucket,
       sizeBytes: file.sizeBytes,
       mimeType: file.mimeType,
-      projectId: file.projectId,
-      taskId: file.taskId,
-      chatId: file.chatId,
       source: file.source,
       createdAt: file.createdAt,
       updatedAt: file.updatedAt,
     };
   }
 
-  private mapProjectUpdateToDto(update: ProjectUpdate): ProjectUpdateResponseDto {
+  /**
+   * Transform project update to DTO with related objects
+   */
+  private async transformProjectUpdateToDto(update: ProjectUpdate): Promise<ProjectUpdateResponseDto> {
+    // Fetch update type
+    const [updateTypeData] = await this.db
+      .select({
+        id: projectUpdateTypes.id,
+        name: projectUpdateTypes.name,
+        icon: projectUpdateTypes.icon,
+        color: projectUpdateTypes.color,
+      })
+      .from(projectUpdateTypes)
+      .where(and(eq(projectUpdateTypes.id, update.updateTypeId), isNull(projectUpdateTypes.deletedAt)))
+      .limit(1);
+
+    if (!updateTypeData) {
+      throw new NotFoundException('Update type not found');
+    }
+
+    // Fetch author
+    const [authorData] = await this.db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+        role: users.role,
+      })
+      .from(users)
+      .where(and(eq(users.id, update.authorId), isNull(users.deletedAt)))
+      .limit(1);
+
+    if (!authorData) {
+      throw new NotFoundException('Update author not found');
+    }
+
     return {
       id: update.id,
       projectId: update.projectId,
-      updateTypeId: update.updateTypeId,
-      authorId: update.authorId,
+      updateType: updateTypeData,
+      author: authorData,
       body: update.body,
       createdAt: update.createdAt,
       updatedAt: update.updatedAt,

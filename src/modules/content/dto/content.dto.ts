@@ -57,29 +57,49 @@ export class UpdateCommentDto {
 }
 
 /**
- * DTO for comment response
+ * Nested DTO for user reference in content
+ */
+export class ContentUserDto {
+  @ApiProperty({ description: 'User UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'User display name' })
+  displayName: string;
+
+  @ApiProperty({ description: 'User email' })
+  email: string;
+
+  @ApiPropertyOptional({ description: 'User avatar URL' })
+  avatarUrl?: string | null;
+
+  @ApiProperty({ description: 'User role' })
+  role: string;
+}
+
+/**
+ * DTO for comment response with related objects
  */
 export class CommentResponseDto {
   @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
   id: string;
 
-  @ApiProperty({ example: 'project' })
+  @ApiProperty({ example: 'project|task' })
   entityType: string;
 
   @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
   entityId: string;
 
-  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
-  authorId: string;
+  @ApiProperty({ description: 'Comment author', type: ContentUserDto })
+  author: ContentUserDto;
 
-  @ApiPropertyOptional({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  @ApiPropertyOptional({ description: 'Parent comment ID for threaded replies' })
   parentId?: string | null;
 
   @ApiProperty({ example: 'This looks great!' })
   body: string;
 
-  @ApiProperty({ example: [], type: [String] })
-  mentions: string[];
+  @ApiProperty({ description: 'Mentioned users', type: [ContentUserDto] })
+  mentions: ContentUserDto[];
 
   @ApiProperty({ example: '2024-01-15T10:30:00Z' })
   createdAt: Date;
@@ -116,20 +136,20 @@ export class UpdateNoteDto {
 }
 
 /**
- * DTO for note response
+ * DTO for note response with related objects
  */
 export class NoteResponseDto {
   @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
   id: string;
 
-  @ApiPropertyOptional({ example: 'project' })
+  @ApiPropertyOptional({ example: 'project|task' })
   entityType?: string | null;
 
   @ApiPropertyOptional({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
   entityId?: string | null;
 
-  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
-  authorId: string;
+  @ApiProperty({ description: 'Note author', type: ContentUserDto })
+  author: ContentUserDto;
 
   @ApiProperty({ example: 'Important note content' })
   body: string;
@@ -195,14 +215,14 @@ export class UploadFileDto {
 }
 
 /**
- * DTO for file response
+ * DTO for file response with related objects
  */
 export class FileResponseDto {
   @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
   id: string;
 
-  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
-  uploaderId: string;
+  @ApiProperty({ description: 'File uploader', type: ContentUserDto })
+  uploader: ContentUserDto;
 
   @ApiProperty({ example: 'https://s3.amazonaws.com/bucket/file.pdf' })
   url: string;
@@ -218,15 +238,6 @@ export class FileResponseDto {
 
   @ApiProperty({ example: 'application/pdf' })
   mimeType: string;
-
-  @ApiPropertyOptional({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
-  projectId?: string | null;
-
-  @ApiPropertyOptional({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
-  taskId?: string | null;
-
-  @ApiPropertyOptional({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
-  chatId?: string | null;
 
   @ApiProperty({ example: 'project' })
   source: string;
@@ -282,7 +293,24 @@ export class UpdateProjectUpdateDto {
 }
 
 /**
- * DTO for project update response
+ * Nested DTO for update type reference
+ */
+export class ProjectUpdateTypeDto {
+  @ApiProperty({ description: 'Update type UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Update type name' })
+  name: string;
+
+  @ApiPropertyOptional({ description: 'Update type icon' })
+  icon?: string | null;
+
+  @ApiProperty({ description: 'Update type color' })
+  color: string;
+}
+
+/**
+ * DTO for project update response with related objects
  */
 export class ProjectUpdateResponseDto {
   @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
@@ -291,11 +319,11 @@ export class ProjectUpdateResponseDto {
   @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
   projectId: string;
 
-  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
-  updateTypeId: string;
+  @ApiProperty({ description: 'Update type', type: ProjectUpdateTypeDto })
+  updateType: ProjectUpdateTypeDto;
 
-  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
-  authorId: string;
+  @ApiProperty({ description: 'Update author', type: ContentUserDto })
+  author: ContentUserDto;
 
   @ApiProperty({ example: "We're on track and making great progress." })
   body: string;
