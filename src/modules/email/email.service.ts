@@ -303,6 +303,7 @@ export class EmailService {
   /**
    * Send new email
    * Refined send email process to create draft first, then send. This allows retrieval of message ID and details properly.
+   * Optionally links email to project or task after sending.
    */
   async sendEmail(userId: string, tenantId: string, emailDto: SendEmailDto): Promise<EmailMessageDto> {
     const graphClient = await this.getGraphClient(userId);
@@ -350,6 +351,28 @@ export class EmailService {
         } catch (error) {
           this.logger.error('Failed to set follow-up after sending email', error);
           this.logger.debug(error);
+        }
+      }
+
+      // Step 6: Link to project if projectId provided
+      if (emailDto.projectId) {
+        try {
+          await this.linkEmailToProject(emailDto.projectId, dto.conversationId, dto.subject, userId);
+          this.logger.log(`Email conversation linked to project ${emailDto.projectId}`);
+        } catch (error) {
+          this.logger.error(`Failed to link email to project ${emailDto.projectId}`, error);
+          // Don't throw - email was sent successfully, linking is a non-critical failure
+        }
+      }
+
+      // Step 7: Link to task if taskId provided
+      if (emailDto.taskId) {
+        try {
+          await this.linkEmailToTask(emailDto.taskId, dto.id, dto.subject, userId);
+          this.logger.log(`Email message linked to task ${emailDto.taskId}`);
+        } catch (error) {
+          this.logger.error(`Failed to link email to task ${emailDto.taskId}`, error);
+          // Don't throw - email was sent successfully, linking is a non-critical failure
         }
       }
 
@@ -494,6 +517,92 @@ export class EmailService {
       .update(taskEmails)
       .set({ deletedAt: new Date() })
       .where(and(eq(taskEmails.taskId, taskId), eq(taskEmails.messageId, messageId)));
+  }
+
+  /**
+   * Link email to project (internal helper for sendEmail)
+   * Skips verification for performance, handles duplicates gracefully
+   */
+  private async linkEmailToProject(
+    projectId: string,
+    conversationId: string,
+    subject: string,
+    userId: string,
+  ): Promise<void> {
+    try {
+      // Check if already linked to avoid duplicates
+      const existing = await this.db
+        .select()
+        .from(projectEmails)
+        .where(
+          and(
+            eq(projectEmails.projectId, projectId),
+            eq(projectEmails.conversationId, conversationId),
+            isNull(projectEmails.deletedAt),
+          ),
+        )
+        .limit(1);
+
+      if (existing.length > 0) {
+        this.logger.debug(`Conversation ${conversationId} already linked to project ${projectId}`);
+        return;
+      }
+
+      // Insert link
+      await this.db.insert(projectEmails).values({
+        projectId,
+        conversationId,
+        subjectSnapshot: subject,
+        linkedBy: userId,
+        linkedAt: new Date(),
+      });
+    } catch (error) {
+      this.logger.error(`Failed to link conversation to project`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Link email to task (internal helper for sendEmail)
+   * Skips verification for performance, handles duplicates gracefully
+   */
+  private async linkEmailToTask(
+    taskId: string,
+    messageId: string,
+    subject: string,
+    userId: string,
+  ): Promise<void> {
+    try {
+      // Check if already linked to avoid duplicates
+      const existing = await this.db
+        .select()
+        .from(taskEmails)
+        .where(
+          and(
+            eq(taskEmails.taskId, taskId),
+            eq(taskEmails.messageId, messageId),
+            isNull(taskEmails.deletedAt),
+          ),
+        )
+        .limit(1);
+
+      if (existing.length > 0) {
+        this.logger.debug(`Message ${messageId} already linked to task ${taskId}`);
+        return;
+      }
+
+      // Insert link
+      await this.db.insert(taskEmails).values({
+        taskId,
+        messageId,
+        subjectSnapshot: subject,
+        linkedBy: userId,
+        linkedAt: new Date(),
+      });
+    } catch (error) {
+      this.logger.error(`Failed to link message to task`, error);
+      throw error;
+    }
   }
 
   /**

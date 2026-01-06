@@ -257,6 +257,16 @@ export class SendEmailDto {
   @ValidateNested()
   @Type(() => SetFollowUpDto)
   followUpReminder?: SetFollowUpDto;
+
+  @ApiPropertyOptional({ type: String, description: 'Project ID to link the email to' })
+  @IsOptional()
+  @IsString()
+  projectId: string;
+
+  @ApiPropertyOptional({ type: String, description: 'Task ID to link the email message to' })
+  @IsOptional()
+  @IsString()
+  taskId: string;
 }
 
 /**
