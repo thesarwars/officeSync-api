@@ -6,12 +6,16 @@ import { Logger } from 'nestjs-pino';
 import { tasks, taskEmails, taskSequences, Task, TaskEmail } from './schema/task.schema';
 import { taskStatuses } from '../settings/schema/settings.schema';
 import { ProjectService } from '../project/project.service';
+import { EmailService } from '../email/email.service';
 import {
   TaskPriority,
   CreateTaskDto,
   UpdateTaskDto,
   LinkMessageDto,
   TaskResponseDto,
+  TaskEmailResponseDto,
+  TaskEmailMessageDto,
+  TaskEmailRecipientDto,
   TaskUserDto,
   TaskTeamDto,
   TaskStatusDto,
@@ -32,6 +36,7 @@ export class TaskService {
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     private readonly logger: Logger,
     private readonly projectService: ProjectService,
+    private readonly emailService: EmailService,
   ) {}
 
   /**
@@ -298,7 +303,12 @@ export class TaskService {
   /**
    * Link an email message to a task
    */
-  async linkMessage(tenantId: string, taskId: string, userId: string, linkDto: LinkMessageDto): Promise<TaskEmail> {
+  async linkMessage(
+    tenantId: string,
+    taskId: string,
+    userId: string,
+    linkDto: LinkMessageDto,
+  ): Promise<TaskEmailResponseDto> {
     this.logger.log(`Linking message ${linkDto.messageId} to task: ${taskId}`);
 
     // Verify task exists and belongs to tenant
@@ -332,22 +342,37 @@ export class TaskService {
     }
 
     this.logger.log(`Message linked successfully to task: ${taskId}`);
-    return linkedMessage;
+
+    // Transform to DTO with message data
+    const [transformedMessage] = await this.transformTaskEmailsToDtos([linkedMessage], userId);
+
+    if (!transformedMessage) {
+      throw new NotFoundException('Failed to fetch message data for linked email');
+    }
+
+    return transformedMessage;
   }
 
   /**
-   * Get all linked messages for a task
+   * Get all linked messages for a task with full message data
    */
-  async getLinkedMessages(tenantId: string, taskId: string): Promise<TaskEmail[]> {
+  async getLinkedMessages(tenantId: string, taskId: string, userId: string): Promise<TaskEmailResponseDto[]> {
     this.logger.log(`Getting linked messages for task: ${taskId}`);
 
     // Verify task exists and belongs to tenant
     await this.findOne(tenantId, taskId);
 
-    return this.db
+    const linkedMessages = await this.db
       .select()
       .from(taskEmails)
       .where(and(eq(taskEmails.taskId, taskId), isNull(taskEmails.deletedAt)));
+
+    if (linkedMessages.length === 0) {
+      return [];
+    }
+
+    // Transform to DTOs with message data
+    return this.transformTaskEmailsToDtos(linkedMessages, userId);
   }
 
   /**
@@ -496,5 +521,85 @@ export class TaskService {
       assignees: assigneesList,
       createdBy: creatorData,
     };
+  }
+
+  /**
+   * Transform task emails to DTOs with message data (batch optimized)
+   * Fetches messages from Microsoft Graph and user data
+   */
+  private async transformTaskEmailsToDtos(taskEmails: TaskEmail[], userId: string): Promise<TaskEmailResponseDto[]> {
+    if (taskEmails.length === 0) {
+      return [];
+    }
+
+    // Collect unique linkedBy user IDs and messageIds
+    const linkedByIds = [...new Set(taskEmails.map((te) => te.linkedBy))];
+    const messageIds = taskEmails.map((te) => te.messageId);
+
+    // Batch fetch users who linked the messages
+    const linkedByUsersData = await this.db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+        role: users.role,
+      })
+      .from(users)
+      .where(and(inArray(users.id, linkedByIds), isNull(users.deletedAt)));
+
+    const linkedByMap = new Map(linkedByUsersData.map((u) => [u.id, u]));
+
+    // Batch fetch messages from Microsoft Graph
+    const messagesMap = await this.emailService.getMessagesByIds(userId, messageIds);
+
+    // Transform all task emails
+    const results: TaskEmailResponseDto[] = [];
+
+    for (const taskEmail of taskEmails) {
+      const linkedByUser = linkedByMap.get(taskEmail.linkedBy);
+      const message = messagesMap.get(taskEmail.messageId);
+
+      // Skip if user not found or message not available
+      if (!linkedByUser) {
+        this.logger.warn(`LinkedBy user not found for task email ${taskEmail.id}`);
+        continue;
+      }
+
+      if (!message) {
+        this.logger.warn(`Message ${taskEmail.messageId} not available, skipping`);
+        continue;
+      }
+
+      // Transform message to DTO
+      const messageDto: TaskEmailMessageDto = {
+        id: message.id,
+        conversationId: message.conversationId,
+        subject: message.subject,
+        from: {
+          email: message.from.email,
+          name: message.from.name,
+        },
+        bodyPreview: message.bodyPreview,
+        body: message.body,
+        isRead: message.isRead,
+        hasAttachments: message.hasAttachments,
+        importance: message.importance,
+        receivedDateTime: message.receivedDateTime,
+        sentDateTime: message.sentDateTime,
+      };
+
+      results.push({
+        id: taskEmail.id,
+        taskId: taskEmail.taskId,
+        message: messageDto,
+        linkedBy: linkedByUser,
+        linkedAt: taskEmail.linkedAt,
+        createdAt: taskEmail.createdAt,
+        updatedAt: taskEmail.updatedAt,
+      });
+    }
+
+    return results;
   }
 }

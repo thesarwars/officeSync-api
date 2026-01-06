@@ -260,6 +260,47 @@ export class EmailService {
   }
 
   /**
+   * Get multiple messages by their IDs (batch fetch)
+   * Returns a Map for O(1) lookup by message ID
+   */
+  async getMessagesByIds(userId: string, messageIds: string[]): Promise<Map<string, EmailMessageDto>> {
+    if (!messageIds || messageIds.length === 0) {
+      return new Map();
+    }
+
+    const graphClient = await this.getGraphClient(userId);
+    const messagesMap = new Map<string, EmailMessageDto>();
+
+    try {
+      // Fetch messages in parallel
+      const promises = messageIds.map(async (messageId) => {
+        try {
+          const message = await graphClient
+            .api(`/me/messages/${messageId}`)
+            .select(
+              'id,conversationId,subject,from,toRecipients,ccRecipients,bccRecipients,' +
+                'body,bodyPreview,isRead,isDraft,hasAttachments,importance,receivedDateTime,sentDateTime,flag',
+            )
+            .get();
+
+          const messageDto = this.mapGraphMessageToDto(message, true);
+          messagesMap.set(messageId, messageDto);
+        } catch (error) {
+          this.logger.warn(`Failed to fetch message ${messageId}`, error);
+          // Skip this message but continue with others
+        }
+      });
+
+      await Promise.all(promises);
+
+      return messagesMap;
+    } catch (error) {
+      this.logger.error('Failed to fetch messages by IDs', error);
+      throw new BadRequestException('Failed to fetch messages');
+    }
+  }
+
+  /**
    * Send new email
    * Refined send email process to create draft first, then send. This allows retrieval of message ID and details properly.
    */

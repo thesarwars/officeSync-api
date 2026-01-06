@@ -199,7 +199,7 @@ export class TaskController {
   @Get(':id/messages')
   @ApiOperation({
     summary: 'Get linked messages',
-    description: 'Retrieve all email messages linked to a task',
+    description: 'Retrieve all email messages linked to a task with full message data',
   })
   @ApiParam({ name: 'id', description: 'Task UUID' })
   @ApiResponse({
@@ -210,9 +210,10 @@ export class TaskController {
   @ApiResponse({ status: 404, description: 'Task not found' })
   async getLinkedMessages(
     @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<TaskEmailResponseDto[]> {
-    return this.service.getLinkedMessages(tenantId, id);
+    return this.service.getLinkedMessages(tenantId, id, user.id);
   }
 
   /**

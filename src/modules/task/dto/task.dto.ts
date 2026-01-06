@@ -231,7 +231,59 @@ export class LinkMessageDto {
 }
 
 /**
- * Response DTO for linked task email/message
+ * Email recipient DTO for task emails
+ */
+export class TaskEmailRecipientDto {
+  @ApiProperty({ description: 'Email address' })
+  email: string;
+
+  @ApiPropertyOptional({ description: 'Recipient name' })
+  name?: string;
+}
+
+/**
+ * Email message data DTO for task emails
+ */
+export class TaskEmailMessageDto {
+  @ApiProperty({ description: 'Message ID' })
+  id: string;
+
+  @ApiProperty({ description: 'Conversation ID' })
+  conversationId: string;
+
+  @ApiProperty({ description: 'Email subject' })
+  subject: string;
+
+  @ApiProperty({ description: 'Sender', type: TaskEmailRecipientDto })
+  from: TaskEmailRecipientDto;
+
+  @ApiProperty({ description: 'Preview text' })
+  bodyPreview: string;
+
+  @ApiPropertyOptional({ description: 'Email message body' })
+  body?: {
+    contentType: string;
+    content: string;
+  };
+
+  @ApiProperty({ description: 'Whether message is read' })
+  isRead: boolean;
+
+  @ApiProperty({ description: 'Whether message has attachments' })
+  hasAttachments: boolean;
+
+  @ApiProperty({ description: 'Message importance' })
+  importance: string;
+
+  @ApiProperty({ description: 'Received timestamp' })
+  receivedDateTime: Date;
+
+  @ApiProperty({ description: 'Sent timestamp' })
+  sentDateTime: Date;
+}
+
+/**
+ * Response DTO for linked task email/message with full message data
  */
 export class TaskEmailResponseDto {
   @ApiProperty({ description: 'Link UUID' })
@@ -240,14 +292,11 @@ export class TaskEmailResponseDto {
   @ApiProperty({ description: 'Task UUID' })
   taskId: string;
 
-  @ApiProperty({ description: 'Email message ID' })
-  messageId: string;
+  @ApiProperty({ description: 'Email message data', type: TaskEmailMessageDto })
+  message: TaskEmailMessageDto;
 
-  @ApiPropertyOptional({ description: 'Email subject snapshot' })
-  subjectSnapshot?: string | null;
-
-  @ApiProperty({ description: 'User UUID who linked the message' })
-  linkedBy: string;
+  @ApiProperty({ description: 'User who linked the message', type: TaskUserDto })
+  linkedBy: TaskUserDto;
 
   @ApiProperty({ description: 'Timestamp when the message was linked' })
   linkedAt: Date;

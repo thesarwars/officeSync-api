@@ -3,6 +3,7 @@ import { TaskController } from './task.controller';
 import { TaskService } from './task.service';
 import { DatabaseModule } from '../../core/db';
 import { ProjectModule } from '../project/project.module';
+import { EmailModule } from '../email/email.module';
 import { ContentService } from '../content/content.service';
 import { SettingsService } from '../settings/settings.service';
 
@@ -12,7 +13,7 @@ import { SettingsService } from '../settings/settings.service';
  * Depends on ProjectModule for task identifier generation
  */
 @Module({
-  imports: [DatabaseModule, ProjectModule],
+  imports: [DatabaseModule, ProjectModule, EmailModule],
   controllers: [TaskController],
   providers: [TaskService, ContentService, SettingsService],
   exports: [TaskService],
