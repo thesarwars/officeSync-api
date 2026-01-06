@@ -19,7 +19,9 @@ export class CreateProjectDto {
   @IsString()
   name: string;
 
-  @ApiPropertyOptional({ description: 'Unique identifier for the project (e.g., "ENG", "SALES"). Auto-generated from name if not provided.' })
+  @ApiPropertyOptional({
+    description: 'Unique identifier for the project (e.g., "ENG", "SALES"). Auto-generated from name if not provided.',
+  })
   @IsOptional()
   @IsString()
   identifier?: string;
@@ -220,7 +222,67 @@ export class LinkEmailDto {
 }
 
 /**
- * Response DTO for linked project email
+ * Nested DTO for user who linked the email
+ */
+export class ProjectEmailUserDto {
+  @ApiProperty({ description: 'User UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'User display name' })
+  displayName: string;
+
+  @ApiProperty({ description: 'User email' })
+  email: string;
+
+  @ApiPropertyOptional({ description: 'User avatar URL' })
+  avatarUrl?: string | null;
+
+  @ApiProperty({ description: 'User role' })
+  role: string;
+}
+
+/**
+ * Simplified email recipient DTO
+ */
+export class ProjectEmailRecipientDto {
+  @ApiProperty({ description: 'Email address' })
+  email: string;
+
+  @ApiPropertyOptional({ description: 'Recipient name' })
+  name?: string;
+}
+
+/**
+ * Email conversation summary for inbox-like list view
+ */
+export class ProjectEmailConversationDto {
+  @ApiProperty({ description: 'Conversation ID' })
+  id: string;
+
+  @ApiProperty({ description: 'Subject of latest message' })
+  subject: string;
+
+  @ApiProperty({ description: 'Preview text from latest message' })
+  preview: string;
+
+  @ApiProperty({ description: 'Sender of latest message', type: ProjectEmailRecipientDto })
+  from: ProjectEmailRecipientDto;
+
+  @ApiProperty({ description: 'Whether conversation has attachments' })
+  hasAttachments: boolean;
+
+  @ApiProperty({ description: 'Whether latest message is read' })
+  isRead: boolean;
+
+  @ApiProperty({ description: 'Last message received timestamp' })
+  receivedDateTime: Date;
+
+  @ApiProperty({ description: 'Last message sent timestamp' })
+  sentDateTime: Date;
+}
+
+/**
+ * Response DTO for linked project email with conversation data
  */
 export class ProjectEmailResponseDto {
   @ApiProperty({ description: 'Link UUID' })
@@ -229,14 +291,11 @@ export class ProjectEmailResponseDto {
   @ApiProperty({ description: 'Project UUID' })
   projectId: string;
 
-  @ApiProperty({ description: 'Email conversation ID' })
-  conversationId: string;
+  @ApiProperty({ description: 'Email conversation data', type: ProjectEmailConversationDto })
+  conversation: ProjectEmailConversationDto;
 
-  @ApiPropertyOptional({ description: 'Email subject snapshot' })
-  subjectSnapshot?: string | null;
-
-  @ApiProperty({ description: 'User UUID who linked the email' })
-  linkedBy: string;
+  @ApiProperty({ description: 'User who linked the email', type: ProjectEmailUserDto })
+  linkedBy: ProjectEmailUserDto;
 
   @ApiProperty({ description: 'Timestamp when the email was linked' })
   linkedAt: Date;

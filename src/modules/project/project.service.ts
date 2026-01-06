@@ -14,10 +14,14 @@ import {
   ProjectUserDto,
   ProjectTeamDto,
   ProjectStatusDto,
+  ProjectEmailResponseDto,
+  ProjectEmailConversationDto,
+  ProjectEmailUserDto,
 } from './dto/project.dto';
 import { taskSequences } from '../task/schema/task.schema';
 import { users } from '../user/schema/user.schema';
 import { teams } from '../team/schema/team.schema';
+import { EmailService } from '../email/email.service';
 
 /**
  * Project Service
@@ -28,6 +32,7 @@ export class ProjectService {
   constructor(
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     private readonly logger: Logger,
+    private readonly emailService: EmailService,
   ) {}
 
   /**
@@ -291,7 +296,12 @@ export class ProjectService {
   /**
    * Link an email conversation to a project
    */
-  async linkEmail(tenantId: string, projectId: string, userId: string, linkDto: LinkEmailDto): Promise<ProjectEmail> {
+  async linkEmail(
+    tenantId: string,
+    projectId: string,
+    userId: string,
+    linkDto: LinkEmailDto,
+  ): Promise<ProjectEmailResponseDto> {
     this.logger.log(`Linking email ${linkDto.conversationId} to project: ${projectId}`);
 
     // Verify project exists and belongs to tenant
@@ -329,22 +339,37 @@ export class ProjectService {
     }
 
     this.logger.log(`Email linked successfully to project: ${projectId}`);
-    return linkedEmail;
+
+    // Transform to DTO with conversation data
+    const [transformedEmail] = await this.transformProjectEmailsToDtos([linkedEmail], userId);
+
+    if (!transformedEmail) {
+      throw new NotFoundException('Failed to fetch conversation data for linked email');
+    }
+
+    return transformedEmail;
   }
 
   /**
-   * Get all linked emails for a project
+   * Get all linked emails for a project with full conversation data
    */
-  async getLinkedEmails(tenantId: string, projectId: string): Promise<ProjectEmail[]> {
+  async getLinkedEmails(tenantId: string, projectId: string, userId: string): Promise<ProjectEmailResponseDto[]> {
     this.logger.log(`Getting linked emails for project: ${projectId}`);
 
     // Verify project exists and belongs to tenant
     await this.findOne(tenantId, projectId);
 
-    return this.db
+    const linkedEmails = await this.db
       .select()
       .from(projectEmails)
       .where(and(eq(projectEmails.projectId, projectId), isNull(projectEmails.deletedAt)));
+
+    if (linkedEmails.length === 0) {
+      return [];
+    }
+
+    // Transform to DTOs with conversation data
+    return this.transformProjectEmailsToDtos(linkedEmails, userId);
   }
 
   /**
@@ -487,5 +512,86 @@ export class ProjectService {
       assignees: assigneesList,
       createdBy: creatorData,
     };
+  }
+
+  /**
+   * Transform project emails to DTOs with the conversation summaries
+   * Fetches latest message from each conversation for inbox-style list view
+   */
+  private async transformProjectEmailsToDtos(
+    projectEmails: ProjectEmail[],
+    userId: string,
+  ): Promise<ProjectEmailResponseDto[]> {
+    if (projectEmails.length === 0) {
+      return [];
+    }
+
+    // Collect unique linkedBy user IDs and conversationIds
+    const linkedByIds = [...new Set(projectEmails.map((pe) => pe.linkedBy))];
+    const conversationIds = projectEmails.map((pe) => pe.conversationId);
+
+    // Batch fetch users who linked the emails
+    const linkedByUsersData = await this.db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+        role: users.role,
+      })
+      .from(users)
+      .where(and(inArray(users.id, linkedByIds), isNull(users.deletedAt)));
+
+    const linkedByMap = new Map(linkedByUsersData.map((u) => [u.id, u]));
+
+    // Batch fetch conversation summaries from Microsoft Graph
+    // This fetches only the latest message from each conversation in parallel
+    const conversationSummariesMap = await this.emailService.getConversationSummaries(userId, conversationIds);
+
+    // Transform all project emails
+    const results: ProjectEmailResponseDto[] = [];
+
+    for (const projectEmail of projectEmails) {
+      const linkedByUser = linkedByMap.get(projectEmail.linkedBy);
+      const latestMessage = conversationSummariesMap.get(projectEmail.conversationId);
+
+      // Skip if user not found or conversation summary not available
+      if (!linkedByUser) {
+        this.logger.warn(`LinkedBy user not found for project email ${projectEmail.id}`);
+        continue;
+      }
+
+      if (!latestMessage) {
+        this.logger.warn(`Conversation summary ${projectEmail.conversationId} not available, skipping`);
+        continue;
+      }
+
+      // Transform latest message to lightweight conversation summary DTO
+      const conversationDto: ProjectEmailConversationDto = {
+        id: latestMessage.conversationId,
+        subject: latestMessage.subject,
+        preview: latestMessage.bodyPreview,
+        from: {
+          email: latestMessage.from.email,
+          name: latestMessage.from.name,
+        },
+        hasAttachments: latestMessage.hasAttachments,
+        isRead: latestMessage.isRead,
+        receivedDateTime: latestMessage.receivedDateTime,
+        sentDateTime: latestMessage.sentDateTime,
+      };
+
+      results.push({
+        id: projectEmail.id,
+        projectId: projectEmail.projectId,
+        conversation: conversationDto,
+        linkedBy: linkedByUser,
+        linkedAt: projectEmail.linkedAt,
+        createdAt: projectEmail.createdAt,
+        updatedAt: projectEmail.updatedAt,
+      });
+    }
+
+    return results;
   }
 }

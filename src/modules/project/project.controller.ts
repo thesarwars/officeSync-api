@@ -208,9 +208,10 @@ export class ProjectController {
   @ApiResponse({ status: 404, description: 'Project not found' })
   async getLinkedEmails(
     @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<ProjectEmailResponseDto[]> {
-    return this.service.getLinkedEmails(tenantId, id);
+    return this.service.getLinkedEmails(tenantId, id, user.id);
   }
 
   /**

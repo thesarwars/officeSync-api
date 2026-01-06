@@ -210,6 +210,56 @@ export class EmailService {
   }
 
   /**
+   * Get lightweight conversation summaries for multiple conversation IDs
+   * Returns latest message from each conversation for inbox-style list view
+   */
+  async getConversationSummaries(userId: string, conversationIds: string[]): Promise<Map<string, EmailMessageDto>> {
+    if (!conversationIds || conversationIds.length === 0) {
+      return new Map();
+    }
+
+    const graphClient = await this.getGraphClient(userId);
+    const summaries = new Map<string, EmailMessageDto>();
+
+    try {
+      // Batch fetch latest message from each conversation in parallel
+      const promises = conversationIds.map(async (conversationId) => {
+        try {
+          const encodedConvId = encodeURIComponent(conversationId);
+
+          // Get only the latest message from this conversation
+          const response = await graphClient
+            .api('/me/messages')
+            .filter(`conversationId eq '${encodedConvId}'`)
+            .select(
+              'id,conversationId,subject,from,toRecipients,ccRecipients,bccRecipients,' +
+                'bodyPreview,isRead,isDraft,hasAttachments,importance,receivedDateTime,sentDateTime,flag',
+            )
+            // .orderby('receivedDateTime desc')
+            .top(1)
+            .get();
+
+          if (response.value && response.value.length > 0) {
+            const latestMessage = this.mapGraphMessageToDto(response.value[0]);
+            summaries.set(conversationId, latestMessage);
+          }
+        } catch (error) {
+          this.logger.warn(`Failed to fetch conversation summary for ${conversationId}`, error);
+          this.logger.debug(error);
+          // Skip this conversation but continue with others
+        }
+      });
+
+      await Promise.all(promises);
+
+      return summaries;
+    } catch (error) {
+      this.logger.error('Failed to fetch conversation summaries', error);
+      throw new BadRequestException('Failed to fetch conversation summaries');
+    }
+  }
+
+  /**
    * Send new email
    * Refined send email process to create draft first, then send. This allows retrieval of message ID and details properly.
    */
