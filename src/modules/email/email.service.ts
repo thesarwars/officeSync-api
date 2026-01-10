@@ -275,6 +275,8 @@ export class EmailService {
       // Fetch messages in parallel
       const promises = messageIds.map(async (messageId) => {
         try {
+          // const encodedMsgId = encodeURIComponent(messageId);
+
           const message = await graphClient
             .api(`/me/messages/${messageId}`)
             .select(
@@ -284,9 +286,15 @@ export class EmailService {
             .get();
 
           const messageDto = this.mapGraphMessageToDto(message, true);
+
+          // Debugging
+          // this.logger.debug(`Fetched message ${messageId}: ${JSON.stringify(message)}`);
+          // this.logger.debug(`Mapped message DTO for ${messageId}: ${JSON.stringify(messageDto)}`);
+
           messagesMap.set(messageId, messageDto);
         } catch (error) {
           this.logger.warn(`Failed to fetch message ${messageId}`, error);
+          this.logger.debug(error);
           // Skip this message but continue with others
         }
       });
@@ -530,6 +538,8 @@ export class EmailService {
     userId: string,
   ): Promise<void> {
     try {
+      const decodedConvId = decodeURIComponent(conversationId);
+
       // Check if already linked to avoid duplicates
       const existing = await this.db
         .select()
@@ -537,21 +547,21 @@ export class EmailService {
         .where(
           and(
             eq(projectEmails.projectId, projectId),
-            eq(projectEmails.conversationId, conversationId),
+            eq(projectEmails.conversationId, decodedConvId),
             isNull(projectEmails.deletedAt),
           ),
         )
         .limit(1);
 
       if (existing.length > 0) {
-        this.logger.debug(`Conversation ${conversationId} already linked to project ${projectId}`);
+        this.logger.debug(`Conversation ${decodedConvId} already linked to project ${projectId}`);
         return;
       }
 
       // Insert link
       await this.db.insert(projectEmails).values({
         projectId,
-        conversationId,
+        conversationId: decodedConvId,
         subjectSnapshot: subject,
         linkedBy: userId,
         linkedAt: new Date(),
@@ -566,35 +576,26 @@ export class EmailService {
    * Link email to task (internal helper for sendEmail)
    * Skips verification for performance, handles duplicates gracefully
    */
-  private async linkEmailToTask(
-    taskId: string,
-    messageId: string,
-    subject: string,
-    userId: string,
-  ): Promise<void> {
+  private async linkEmailToTask(taskId: string, messageId: string, subject: string, userId: string): Promise<void> {
     try {
+      const decodedMsgId = decodeURIComponent(messageId);
+
       // Check if already linked to avoid duplicates
       const existing = await this.db
         .select()
         .from(taskEmails)
-        .where(
-          and(
-            eq(taskEmails.taskId, taskId),
-            eq(taskEmails.messageId, messageId),
-            isNull(taskEmails.deletedAt),
-          ),
-        )
+        .where(and(eq(taskEmails.taskId, taskId), eq(taskEmails.messageId, decodedMsgId), isNull(taskEmails.deletedAt)))
         .limit(1);
 
       if (existing.length > 0) {
-        this.logger.debug(`Message ${messageId} already linked to task ${taskId}`);
+        this.logger.debug(`Message ${decodedMsgId} already linked to task ${taskId}`);
         return;
       }
 
       // Insert link
       await this.db.insert(taskEmails).values({
         taskId,
-        messageId,
+        messageId: decodedMsgId,
         subjectSnapshot: subject,
         linkedBy: userId,
         linkedAt: new Date(),

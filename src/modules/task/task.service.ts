@@ -309,7 +309,9 @@ export class TaskService {
     userId: string,
     linkDto: LinkMessageDto,
   ): Promise<TaskEmailResponseDto> {
-    this.logger.log(`Linking message ${linkDto.messageId} to task: ${taskId}`);
+    const decodedMsgId = decodeURIComponent(linkDto.messageId);
+
+    this.logger.log(`Linking message ${decodedMsgId} to task: ${taskId}`);
 
     // Verify task exists and belongs to tenant
     await this.findOne(tenantId, taskId);
@@ -318,9 +320,7 @@ export class TaskService {
     const existing = await this.db
       .select()
       .from(taskEmails)
-      .where(
-        and(eq(taskEmails.taskId, taskId), eq(taskEmails.messageId, linkDto.messageId), isNull(taskEmails.deletedAt)),
-      )
+      .where(and(eq(taskEmails.taskId, taskId), eq(taskEmails.messageId, decodedMsgId), isNull(taskEmails.deletedAt)))
       .limit(1);
 
     if (existing.length > 0) {
@@ -331,7 +331,7 @@ export class TaskService {
       .insert(taskEmails)
       .values({
         taskId,
-        messageId: linkDto.messageId,
+        messageId: decodedMsgId,
         subjectSnapshot: linkDto.subjectSnapshot,
         linkedBy: userId,
       })

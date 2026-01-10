@@ -302,7 +302,8 @@ export class ProjectService {
     userId: string,
     linkDto: LinkEmailDto,
   ): Promise<ProjectEmailResponseDto> {
-    this.logger.log(`Linking email ${linkDto.conversationId} to project: ${projectId}`);
+    const decodedConvId = decodeURIComponent(linkDto.conversationId);
+    this.logger.log(`Linking email ${decodedConvId} to project: ${projectId}`);
 
     // Verify project exists and belongs to tenant
     await this.findOne(tenantId, projectId);
@@ -314,7 +315,7 @@ export class ProjectService {
       .where(
         and(
           eq(projectEmails.projectId, projectId),
-          eq(projectEmails.conversationId, linkDto.conversationId),
+          eq(projectEmails.conversationId, decodedConvId),
           isNull(projectEmails.deletedAt),
         ),
       )
@@ -328,7 +329,7 @@ export class ProjectService {
       .insert(projectEmails)
       .values({
         projectId,
-        conversationId: linkDto.conversationId,
+        conversationId: decodedConvId,
         subjectSnapshot: linkDto.subjectSnapshot,
         linkedBy: userId,
       })
