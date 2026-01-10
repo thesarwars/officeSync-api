@@ -284,7 +284,10 @@ export class SettingsController {
   @ApiParam({ name: 'id', description: 'Update type UUID' })
   @ApiResponse({ status: 204, description: 'Project update type deleted' })
   @ApiResponse({ status: 404, description: 'Update type not found' })
-  async deleteProjectUpdateType(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
+  async deleteProjectUpdateType(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<void> {
     return this.service.deleteProjectUpdateType(tenantId, id);
   }
 }

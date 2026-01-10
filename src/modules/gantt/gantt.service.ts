@@ -2,12 +2,7 @@ import { Injectable, NotFoundException, Inject } from '@nestjs/common';
 import { eq, and, isNull, inArray } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
-import {
-  ganttTasks,
-  ganttLabelEvents,
-  type GanttTask,
-  type GanttLabelEvent,
-} from './schema/gantt.schema';
+import { ganttTasks, ganttLabelEvents, type GanttTask, type GanttLabelEvent } from './schema/gantt.schema';
 import { tasks } from '../task/schema/task.schema';
 import { taskStatuses, projectLabels } from '../settings/schema/settings.schema';
 import { users } from '../user/schema/user.schema';
@@ -225,11 +220,7 @@ export class GanttService {
   /**
    * Get all label events for a specific label in a project
    */
-  async getLabelEvents(
-    tenantId: string,
-    projectId: string,
-    labelId: string,
-  ): Promise<GanttLabelEventResponseDto[]> {
+  async getLabelEvents(tenantId: string, projectId: string, labelId: string): Promise<GanttLabelEventResponseDto[]> {
     const events = await this.db
       .select()
       .from(ganttLabelEvents)
@@ -289,12 +280,7 @@ export class GanttService {
   /**
    * Delete a label event
    */
-  async deleteLabelEvent(
-    tenantId: string,
-    projectId: string,
-    labelId: string,
-    eventId: string,
-  ): Promise<void> {
+  async deleteLabelEvent(tenantId: string, projectId: string, labelId: string, eventId: string): Promise<void> {
     // Check if event exists
     const [existing] = await this.db
       .select()
@@ -314,10 +300,7 @@ export class GanttService {
     }
 
     // Soft delete the event
-    await this.db
-      .update(ganttLabelEvents)
-      .set({ deletedAt: new Date() })
-      .where(eq(ganttLabelEvents.id, eventId));
+    await this.db.update(ganttLabelEvents).set({ deletedAt: new Date() }).where(eq(ganttLabelEvents.id, eventId));
   }
 
   // ============================================================
@@ -342,8 +325,8 @@ export class GanttService {
         .from(users)
         .where(and(eq(users.id, event.createdBy), isNull(users.deletedAt)))
         .limit(1)
-        .then(results => results[0]),
-      
+        .then((results) => results[0]),
+
       // Fetch label
       this.db
         .select({
@@ -355,7 +338,7 @@ export class GanttService {
         .from(projectLabels)
         .where(and(eq(projectLabels.id, event.labelId), isNull(projectLabels.deletedAt)))
         .limit(1)
-        .then(results => results[0]),
+        .then((results) => results[0]),
     ]);
 
     if (!creatorData) {
@@ -387,8 +370,8 @@ export class GanttService {
     }
 
     // Collect unique creator IDs and label IDs
-    const creatorIds = [...new Set(events.map(e => e.createdBy))];
-    const labelIds = [...new Set(events.map(e => e.labelId))];
+    const creatorIds = [...new Set(events.map((e) => e.createdBy))];
+    const labelIds = [...new Set(events.map((e) => e.labelId))];
 
     // Batch fetch creators and labels in parallel
     const [creatorsData, labelsData] = await Promise.all([
@@ -403,7 +386,7 @@ export class GanttService {
         })
         .from(users)
         .where(and(inArray(users.id, creatorIds), isNull(users.deletedAt))),
-      
+
       // Fetch all labels
       this.db
         .select({
@@ -417,11 +400,11 @@ export class GanttService {
     ]);
 
     // Create lookup maps
-    const creatorMap = new Map(creatorsData.map(u => [u.id, u]));
-    const labelMap = new Map(labelsData.map(l => [l.id, l]));
+    const creatorMap = new Map(creatorsData.map((u) => [u.id, u]));
+    const labelMap = new Map(labelsData.map((l) => [l.id, l]));
 
     // Transform all events with cached data
-    return events.map(event => {
+    return events.map((event) => {
       const creatorData = creatorMap.get(event.createdBy);
       const labelData = labelMap.get(event.labelId);
 

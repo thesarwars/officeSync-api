@@ -159,11 +159,7 @@ export class TeamService {
     const userIds = members.map((m) => m.userId);
 
     // Batch fetch: users, project assignments, task assignments
-    const [
-      usersData,
-      projectCounts,
-      taskCounts,
-    ] = await Promise.all([
+    const [usersData, projectCounts, taskCounts] = await Promise.all([
       // Fetch all users
       this.db
         .select({
@@ -175,7 +171,7 @@ export class TeamService {
         })
         .from(users)
         .where(and(inArray(users.id, userIds), isNull(users.deletedAt))),
-      
+
       // Count projects per user (assignees or lead)
       this.db
         .select({
@@ -185,12 +181,15 @@ export class TeamService {
         .from(projects)
         .where(
           and(
-            sql`${projects.assignees} && ARRAY[${sql.join(userIds.map(id => sql`${id}::uuid`), sql`, `)}]`,
-            isNull(projects.deletedAt)
-          )
+            sql`${projects.assignees} && ARRAY[${sql.join(
+              userIds.map((id) => sql`${id}::uuid`),
+              sql`, `,
+            )}]`,
+            isNull(projects.deletedAt),
+          ),
         )
         .groupBy(sql`unnest(${projects.assignees})`)
-        .then(results => {
+        .then((results) => {
           // Also count projects where user is lead
           return this.db
             .select({
@@ -198,22 +197,17 @@ export class TeamService {
               count: sql<number>`count(*)::int`,
             })
             .from(projects)
-            .where(
-              and(
-                inArray(projects.leadId, userIds),
-                isNull(projects.deletedAt)
-              )
-            )
+            .where(and(inArray(projects.leadId, userIds), isNull(projects.deletedAt)))
             .groupBy(projects.leadId)
-            .then(leadCounts => {
+            .then((leadCounts) => {
               // Merge assignee counts and lead counts
               const countMap = new Map<string, number>();
-              results.forEach(r => countMap.set(r.userId, (countMap.get(r.userId) || 0) + r.count));
-              leadCounts.forEach(r => countMap.set(r.userId!, (countMap.get(r.userId!) || 0) + r.count));
+              results.forEach((r) => countMap.set(r.userId, (countMap.get(r.userId) || 0) + r.count));
+              leadCounts.forEach((r) => countMap.set(r.userId!, (countMap.get(r.userId!) || 0) + r.count));
               return countMap;
             });
         }),
-      
+
       // Count tasks per user (assignees)
       this.db
         .select({
@@ -223,12 +217,15 @@ export class TeamService {
         .from(tasks)
         .where(
           and(
-            sql`${tasks.assignees} && ARRAY[${sql.join(userIds.map(id => sql`${id}::uuid`), sql`, `)}]`,
-            isNull(tasks.deletedAt)
-          )
+            sql`${tasks.assignees} && ARRAY[${sql.join(
+              userIds.map((id) => sql`${id}::uuid`),
+              sql`, `,
+            )}]`,
+            isNull(tasks.deletedAt),
+          ),
         )
         .groupBy(sql`unnest(${tasks.assignees})`)
-        .then(results => new Map(results.map(r => [r.userId, r.count]))),
+        .then((results) => new Map(results.map((r) => [r.userId, r.count]))),
     ]);
 
     const userMap = new Map(usersData.map((u) => [u.id, u]));
@@ -322,12 +319,7 @@ export class TeamService {
    */
   private async transformTeamToDto(team: Team): Promise<TeamResponseDto> {
     // Batch fetch: creator, member count, project count, task count
-    const [
-      [creatorData],
-      [memberCountResult],
-      [projectCountResult],
-      [taskCountResult],
-    ] = await Promise.all([
+    const [[creatorData], [memberCountResult], [projectCountResult], [taskCountResult]] = await Promise.all([
       // Fetch creator
       this.db
         .select({
@@ -340,19 +332,19 @@ export class TeamService {
         .from(users)
         .where(and(eq(users.id, team.createdBy), isNull(users.deletedAt)))
         .limit(1),
-      
+
       // Count team members
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(teamMembers)
         .where(and(eq(teamMembers.teamId, team.id), isNull(teamMembers.deletedAt))),
-      
+
       // Count projects assigned to this team
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(projects)
         .where(and(eq(projects.teamId, team.id), isNull(projects.deletedAt))),
-      
+
       // Count tasks assigned to this team
       this.db
         .select({ count: sql<number>`count(*)::int` })
@@ -383,11 +375,7 @@ export class TeamService {
    */
   private async transformTeamMemberToDto(member: TeamMember): Promise<TeamMemberResponseDto> {
     // Batch fetch: user, assigned project count, assigned task count
-    const [
-      [userData],
-      [projectCountResult],
-      [taskCountResult],
-    ] = await Promise.all([
+    const [[userData], [projectCountResult], [taskCountResult]] = await Promise.all([
       // Fetch user
       this.db
         .select({
@@ -400,31 +388,23 @@ export class TeamService {
         .from(users)
         .where(and(eq(users.id, member.userId), isNull(users.deletedAt)))
         .limit(1),
-      
+
       // Count projects where user is in assignees array or is lead
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(projects)
         .where(
           and(
-            or(
-              sql`${projects.assignees} @> ARRAY[${member.userId}]::uuid[]`,
-              eq(projects.leadId, member.userId)
-            ),
-            isNull(projects.deletedAt)
-          )
+            or(sql`${projects.assignees} @> ARRAY[${member.userId}]::uuid[]`, eq(projects.leadId, member.userId)),
+            isNull(projects.deletedAt),
+          ),
         ),
-      
+
       // Count tasks where user is in assignees array
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(tasks)
-        .where(
-          and(
-            sql`${tasks.assignees} @> ARRAY[${member.userId}]::uuid[]`,
-            isNull(tasks.deletedAt)
-          )
-        ),
+        .where(and(sql`${tasks.assignees} @> ARRAY[${member.userId}]::uuid[]`, isNull(tasks.deletedAt))),
     ]);
 
     if (!userData) {

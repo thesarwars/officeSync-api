@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Param, Query, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Param, Query, Body, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
 import { EmailService } from './email.service';
 import { CurrentUser, CurrentTenant } from '../../common/decorators';
@@ -13,6 +13,7 @@ import {
   ForwardEmailDto,
   SetFollowUpDto,
   MailFoldersDto,
+  MarkMultipleEmailsDto,
 } from './dto/email.dto';
 
 /**
@@ -189,5 +190,81 @@ export class EmailController {
     @Body() followUpDto: SetFollowUpDto,
   ): Promise<void> {
     return this.service.setFollowUp(user.id, tenantId, messageId, followUpDto);
+  }
+
+  /**
+   * Mark email as read
+   */
+  @Patch('messages/:id/read')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Mark email as read',
+    description: 'Mark an email message as read',
+  })
+  @ApiParam({ name: 'id', description: 'Message ID' })
+  @ApiResponse({
+    status: 204,
+    description: 'Email marked as read successfully',
+  })
+  async markAsRead(@CurrentUser() user: UserPayload, @Param('id') messageId: string): Promise<void> {
+    return this.service.markEmailAsRead(user.id, messageId);
+  }
+
+  /**
+   * Mark email as unread
+   */
+  @Patch('messages/:id/unread')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Mark email as unread',
+    description: 'Mark an email message as unread',
+  })
+  @ApiParam({ name: 'id', description: 'Message ID' })
+  @ApiResponse({
+    status: 204,
+    description: 'Email marked as unread successfully',
+  })
+  async markAsUnread(@CurrentUser() user: UserPayload, @Param('id') messageId: string): Promise<void> {
+    return this.service.markEmailAsUnread(user.id, messageId);
+  }
+
+  /**
+   * Mark multiple emails as read (batch operation)
+   */
+  @Post('messages/mark-read')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Mark multiple emails as read',
+    description: 'Mark multiple email messages as read in a single batch operation',
+  })
+  @ApiResponse({
+    status: 204,
+    description: 'Emails marked as read successfully',
+  })
+  async markMultipleAsRead(
+    @CurrentUser() user: UserPayload,
+    @Body() markDto: MarkMultipleEmailsDto,
+  ): Promise<void> {
+    return this.service.markMultipleEmailsAsRead(user.id, markDto.messageIds);
+  }
+
+  /**
+   * Mark multiple emails as unread (batch operation)
+   */
+  @Post('messages/mark-unread')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Mark multiple emails as unread',
+    description: 'Mark multiple email messages as unread in a single batch operation',
+  })
+  @ApiResponse({
+    status: 204,
+    description: 'Emails marked as unread successfully',
+  })
+  async markMultipleAsUnread(
+    @CurrentUser() user: UserPayload,
+    @Body() markDto: MarkMultipleEmailsDto,
+  ): Promise<void> {
+    return this.service.markMultipleEmailsAsUnread(user.id, markDto.messageIds);
   }
 }

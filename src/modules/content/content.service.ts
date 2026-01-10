@@ -110,7 +110,7 @@ export class ContentService {
       author: userMap.get(comment.authorId)!,
       parentId: comment.parentId,
       body: comment.body,
-      mentions: comment.mentions?.map((m) => userMap.get(m)).filter(Boolean) as ContentUserDto[] || [],
+      mentions: (comment.mentions?.map((m) => userMap.get(m)).filter(Boolean) as ContentUserDto[]) || [],
       createdAt: comment.createdAt,
       updatedAt: comment.updatedAt,
     }));

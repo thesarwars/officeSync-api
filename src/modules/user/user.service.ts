@@ -372,34 +372,23 @@ export class UserService {
    * Transform user to DTO with assignment counts (single user)
    */
   async transformToDto(user: User): Promise<UserResponseDto> {
-    const [
-      [projectCountResult],
-      [taskCountResult],
-    ] = await Promise.all([
+    const [[projectCountResult], [taskCountResult]] = await Promise.all([
       // Count projects where user is in assignees array or is lead
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(projects)
         .where(
           and(
-            or(
-              sql`${projects.assignees} @> ARRAY[${user.id}]::uuid[]`,
-              eq(projects.leadId, user.id)
-            ),
-            isNull(projects.deletedAt)
-          )
+            or(sql`${projects.assignees} @> ARRAY[${user.id}]::uuid[]`, eq(projects.leadId, user.id)),
+            isNull(projects.deletedAt),
+          ),
         ),
-      
+
       // Count tasks where user is in assignees array
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(tasks)
-        .where(
-          and(
-            sql`${tasks.assignees} @> ARRAY[${user.id}]::uuid[]`,
-            isNull(tasks.deletedAt)
-          )
-        ),
+        .where(and(sql`${tasks.assignees} @> ARRAY[${user.id}]::uuid[]`, isNull(tasks.deletedAt))),
     ]);
 
     return {
@@ -426,13 +415,10 @@ export class UserService {
       return [];
     }
 
-    const userIds = users.map(u => u.id);
+    const userIds = users.map((u) => u.id);
 
     // Batch fetch assignment counts for all users
-    const [
-      projectCounts,
-      taskCounts,
-    ] = await Promise.all([
+    const [projectCounts, taskCounts] = await Promise.all([
       // Count projects per user (using array operations + GROUP BY)
       this.db
         .select({
@@ -442,12 +428,15 @@ export class UserService {
         .from(projects)
         .where(
           and(
-            sql`${projects.assignees} && ARRAY[${sql.join(userIds.map(id => sql`${id}::uuid`), sql`, `)}]`,
-            isNull(projects.deletedAt)
-          )
+            sql`${projects.assignees} && ARRAY[${sql.join(
+              userIds.map((id) => sql`${id}::uuid`),
+              sql`, `,
+            )}]`,
+            isNull(projects.deletedAt),
+          ),
         )
         .groupBy(sql`unnest(${projects.assignees})`)
-        .then(results => {
+        .then((results) => {
           // Also count projects where user is lead
           return this.db
             .select({
@@ -455,22 +444,17 @@ export class UserService {
               count: sql<number>`count(*)::int`,
             })
             .from(projects)
-            .where(
-              and(
-                inArray(projects.leadId, userIds),
-                isNull(projects.deletedAt)
-              )
-            )
+            .where(and(inArray(projects.leadId, userIds), isNull(projects.deletedAt)))
             .groupBy(projects.leadId)
-            .then(leadCounts => {
+            .then((leadCounts) => {
               // Merge assignee counts and lead counts
               const countMap = new Map<string, number>();
-              results.forEach(r => countMap.set(r.userId, (countMap.get(r.userId) || 0) + r.count));
-              leadCounts.forEach(r => countMap.set(r.userId!, (countMap.get(r.userId!) || 0) + r.count));
+              results.forEach((r) => countMap.set(r.userId, (countMap.get(r.userId) || 0) + r.count));
+              leadCounts.forEach((r) => countMap.set(r.userId!, (countMap.get(r.userId!) || 0) + r.count));
               return countMap;
             });
         }),
-      
+
       // Count tasks per user (using array operations + GROUP BY)
       this.db
         .select({
@@ -480,16 +464,19 @@ export class UserService {
         .from(tasks)
         .where(
           and(
-            sql`${tasks.assignees} && ARRAY[${sql.join(userIds.map(id => sql`${id}::uuid`), sql`, `)}]`,
-            isNull(tasks.deletedAt)
-          )
+            sql`${tasks.assignees} && ARRAY[${sql.join(
+              userIds.map((id) => sql`${id}::uuid`),
+              sql`, `,
+            )}]`,
+            isNull(tasks.deletedAt),
+          ),
         )
         .groupBy(sql`unnest(${tasks.assignees})`)
-        .then(results => new Map(results.map(r => [r.userId, r.count]))),
+        .then((results) => new Map(results.map((r) => [r.userId, r.count]))),
     ]);
 
     // Transform all users with cached counts
-    return users.map(user => ({
+    return users.map((user) => ({
       id: user.id,
       tenantId: user.tenantId,
       msUserId: user.msUserId,

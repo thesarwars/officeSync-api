@@ -331,6 +331,16 @@ export class LinkMessageToTaskDto {
 }
 
 /**
+ * Mark multiple emails as read/unread DTO
+ */
+export class MarkMultipleEmailsDto {
+  @ApiProperty({ type: [String], description: 'Array of message IDs to mark' })
+  @IsArray()
+  @IsString({ each: true })
+  messageIds: string[];
+}
+
+/**
  * Mail folders response DTO
  */
 export class MailFoldersDto {

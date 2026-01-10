@@ -6,7 +6,13 @@ import { Logger } from 'nestjs-pino';
 import { invites, Invite } from './schema/invite.schema';
 import { users } from '../../schema';
 import { teams } from '../team/schema/team.schema';
-import { CreateInviteDto, InviteStatusResponseDto, InviteResponseDto, InviteUserDto, InviteTeamDto } from './dto/invite.dto';
+import {
+  CreateInviteDto,
+  InviteStatusResponseDto,
+  InviteResponseDto,
+  InviteUserDto,
+  InviteTeamDto,
+} from './dto/invite.dto';
 import { UserRole } from '../user/dto/user.dto';
 import { randomBytes } from 'crypto';
 import { MailerService } from '../mailer/mailer.service';
@@ -415,8 +421,8 @@ export class InviteService {
         .from(users)
         .where(and(eq(users.id, invite.inviterId), isNull(users.deletedAt)))
         .limit(1)
-        .then(results => results[0]),
-      
+        .then((results) => results[0]),
+
       // Fetch team if teamId exists
       invite.teamId
         ? this.db
@@ -429,7 +435,7 @@ export class InviteService {
             .from(teams)
             .where(and(eq(teams.id, invite.teamId), isNull(teams.deletedAt)))
             .limit(1)
-            .then(results => results[0] as InviteTeamDto | undefined || null)
+            .then((results) => (results[0] as InviteTeamDto | undefined) || null)
         : Promise.resolve(null as InviteTeamDto | null),
     ]);
 
@@ -463,8 +469,8 @@ export class InviteService {
     }
 
     // Collect unique inviter IDs and team IDs
-    const inviterIds = [...new Set(invites.map(inv => inv.inviterId))];
-    const teamIds = [...new Set(invites.map(inv => inv.teamId).filter(Boolean))] as string[];
+    const inviterIds = [...new Set(invites.map((inv) => inv.inviterId))];
+    const teamIds = [...new Set(invites.map((inv) => inv.teamId).filter(Boolean))] as string[];
 
     // Batch fetch inviters and teams in parallel
     const [invitersData, teamsData] = await Promise.all([
@@ -479,7 +485,7 @@ export class InviteService {
         })
         .from(users)
         .where(and(inArray(users.id, inviterIds), isNull(users.deletedAt))),
-      
+
       // Fetch all teams (if any)
       teamIds.length > 0
         ? this.db
@@ -495,11 +501,11 @@ export class InviteService {
     ]);
 
     // Create lookup maps
-    const inviterMap = new Map(invitersData.map(u => [u.id, u]));
-    const teamMap = new Map(teamsData.map(t => [t.id, t]));
+    const inviterMap = new Map(invitersData.map((u) => [u.id, u]));
+    const teamMap = new Map(teamsData.map((t) => [t.id, t]));
 
     // Transform all invites with cached data
-    return invites.map(invite => {
+    return invites.map((invite) => {
       const inviterData = inviterMap.get(invite.inviterId);
       if (!inviterData) {
         throw new NotFoundException(`Inviter not found for invite ${invite.id}`);
@@ -509,7 +515,7 @@ export class InviteService {
         id: invite.id,
         email: invite.email,
         tenantRole: invite.tenantRole,
-        team: invite.teamId ? (teamMap.get(invite.teamId) || null) : null,
+        team: invite.teamId ? teamMap.get(invite.teamId) || null : null,
         teamRole: invite.teamRole,
         inviter: inviterData,
         token: invite.token,

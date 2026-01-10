@@ -34,10 +34,7 @@ export class SubscriptionGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     // Check if route is marked as public
-    const isPublic = this.reflector.getAllAndOverride<boolean>('isPublic', [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    const isPublic = this.reflector.getAllAndOverride<boolean>('isPublic', [context.getHandler(), context.getClass()]);
 
     if (isPublic) {
       return true;
@@ -78,13 +75,11 @@ export class SubscriptionGuard implements CanActivate {
 
     // Check subscription status
     const validStatuses = ['trial', 'active'];
-    
+
     if (!validStatuses.includes(tenant.status)) {
       // Provide specific error messages based on status
       if (tenant.status === 'onboarding') {
-        throw new ForbiddenException(
-          'Please complete the onboarding process to access this resource.',
-        );
+        throw new ForbiddenException('Please complete the onboarding process to access this resource.');
       } else if (tenant.status === 'cancelled') {
         throw new ForbiddenException(
           'Your subscription has been cancelled. Please renew your subscription to access this resource.',

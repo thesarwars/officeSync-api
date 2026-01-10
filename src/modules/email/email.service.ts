@@ -156,7 +156,20 @@ export class EmailService {
         .expand('attachments')
         .get();
 
-      return this.mapGraphMessageToDto(message, true);
+      const dto = this.mapGraphMessageToDto(message, true);
+
+      // Auto-mark as read (like Outlook client behavior)
+      if (!dto.isRead) {
+        try {
+          await this.markEmailAsRead(userId, messageId);
+          dto.isRead = true; // Update DTO to reflect the change
+        } catch (error) {
+          this.logger.warn(`Failed to auto-mark message ${messageId} as read`, error);
+          // Don't throw - message was retrieved successfully
+        }
+      }
+
+      return dto;
     } catch (error) {
       this.logger.error('Failed to get message', error);
       throw new NotFoundException('Message not found');
@@ -189,6 +202,23 @@ export class EmailService {
 
       if (messages.length === 0) {
         throw new NotFoundException('Conversation not found');
+      }
+
+      // Auto-mark all unread messages in conversation as read (like Outlook client behavior)
+      const unreadMessageIds = messages.filter((msg) => !msg.isRead).map((msg) => msg.id);
+      if (unreadMessageIds.length > 0) {
+        try {
+          await Promise.all(unreadMessageIds.map((msgId) => this.markEmailAsRead(userId, msgId)));
+          // Update DTOs to reflect the change
+          messages.forEach((msg) => {
+            if (unreadMessageIds.includes(msg.id)) {
+              msg.isRead = true;
+            }
+          });
+        } catch (error) {
+          this.logger.warn(`Failed to auto-mark some messages in conversation as read`, error);
+          // Don't throw - conversation was retrieved successfully
+        }
       }
 
       // Extract unique senders
@@ -425,6 +455,98 @@ export class EmailService {
     } catch (error) {
       this.logger.error('Failed to forward email', error);
       throw new BadRequestException('Failed to forward email');
+    }
+  }
+
+  /**
+   * Mark email as read
+   */
+  async markEmailAsRead(userId: string, messageId: string): Promise<void> {
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      await graphClient.api(`/me/messages/${messageId}`).patch({
+        isRead: true,
+      });
+    } catch (error) {
+      this.logger.error(`Failed to mark email ${messageId} as read`, error);
+      throw new BadRequestException('Failed to mark email as read');
+    }
+  }
+
+  /**
+   * Mark email as unread
+   */
+  async markEmailAsUnread(userId: string, messageId: string): Promise<void> {
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      await graphClient.api(`/me/messages/${messageId}`).patch({
+        isRead: false,
+      });
+    } catch (error) {
+      this.logger.error(`Failed to mark email ${messageId} as unread`, error);
+      throw new BadRequestException('Failed to mark email as unread');
+    }
+  }
+
+  /**
+   * Mark multiple emails as read (batch operation)
+   */
+  async markMultipleEmailsAsRead(userId: string, messageIds: string[]): Promise<void> {
+    if (!messageIds || messageIds.length === 0) {
+      return;
+    }
+
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      // Process all messages in parallel
+      const promises = messageIds.map(async (messageId) => {
+        try {
+          await graphClient.api(`/me/messages/${messageId}`).patch({
+            isRead: true,
+          });
+        } catch (error) {
+          this.logger.warn(`Failed to mark email ${messageId} as read in batch operation`, error);
+          // Continue with other messages even if one fails
+        }
+      });
+
+      await Promise.all(promises);
+    } catch (error) {
+      this.logger.error('Failed to mark multiple emails as read', error);
+      throw new BadRequestException('Failed to mark multiple emails as read');
+    }
+  }
+
+  /**
+   * Mark multiple emails as unread (batch operation)
+   */
+  async markMultipleEmailsAsUnread(userId: string, messageIds: string[]): Promise<void> {
+    if (!messageIds || messageIds.length === 0) {
+      return;
+    }
+
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      // Process all messages in parallel
+      const promises = messageIds.map(async (messageId) => {
+        try {
+          await graphClient.api(`/me/messages/${messageId}`).patch({
+            isRead: false,
+          });
+        } catch (error) {
+          this.logger.warn(`Failed to mark email ${messageId} as unread in batch operation`, error);
+          // Continue with other messages even if one fails
+        }
+      });
+
+      await Promise.all(promises);
+    } catch (error) {
+      this.logger.error('Failed to mark multiple emails as unread', error);
+      throw new BadRequestException('Failed to mark multiple emails as unread');
     }
   }
 
