@@ -15,6 +15,13 @@
       "when": 1768088795644,
       "tag": "0001_massive_winter_soldier",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1768172268975,
+      "tag": "0002_unknown_nekra",
+      "breakpoints": true
     }
   ]
 }

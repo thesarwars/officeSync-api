@@ -97,7 +97,7 @@ export const notesRelations = relations(notes, ({ one }) => ({
 /**
  * File source enum
  */
-export const fileSourceEnum = pgEnum('file_source', ['chat', 'project', 'task']);
+export const fileSourceEnum = pgEnum('file_source', ['chat', 'project', 'task', 'project_update', 'other']);
 
 /**
  * Files table
@@ -123,7 +123,10 @@ export const files = pgTable('files', {
   }),
   taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
   chatId: uuid('chat_id'),
-  source: fileSourceEnum('source').notNull(),
+  projectUpdateId: uuid('project_update_id').references(() => projectUpdates.id, {
+    onDelete: 'set null',
+  }),
+  source: fileSourceEnum('source'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
@@ -151,6 +154,10 @@ export const filesRelations = relations(files, ({ one }) => ({
   task: one(tasks, {
     fields: [files.taskId],
     references: [tasks.id],
+  }),
+  projectUpdate: one(projectUpdates, {
+    fields: [files.projectUpdateId],
+    references: [projectUpdates.id],
   }),
 }));
 
@@ -227,7 +234,7 @@ export const projectUpdates = pgTable('project_updates', {
 /**
  * Project updates relations
  */
-export const projectUpdatesRelations = relations(projectUpdates, ({ one }) => ({
+export const projectUpdatesRelations = relations(projectUpdates, ({ one, many }) => ({
   project: one(projects, {
     fields: [projectUpdates.projectId],
     references: [projects.id],
@@ -240,6 +247,7 @@ export const projectUpdatesRelations = relations(projectUpdates, ({ one }) => ({
     fields: [projectUpdates.authorId],
     references: [users.id],
   }),
+  files: many(files),
 }));
 
 /**

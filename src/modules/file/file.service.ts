@@ -47,10 +47,11 @@ export class FileService {
     file: Express.Multer.File,
     tenantId: string,
     uploaderId: string,
-    source: 'project' | 'task' | 'chat',
+    source?: 'project' | 'task' | 'chat' | 'project_update' | 'other',
     projectId?: string,
     taskId?: string,
     chatId?: string,
+    projectUpdateId?: string,
   ): Promise<FileResponseDto> {
     // Validate file size
     if (file.size > this.maxFileSize) {
@@ -91,7 +92,8 @@ export class FileService {
           projectId: projectId || null,
           taskId: taskId || null,
           chatId: chatId || null,
-          source,
+          projectUpdateId: projectUpdateId || null,
+          source: source || null,
           metadata: this.extractFileMetadata(file),
         })
         .returning();
@@ -325,7 +327,7 @@ export class FileService {
   /**
    * Get bucket name based on source
    */
-  private getBucketName(source: 'project' | 'task' | 'chat'): string {
+  private getBucketName(source?: 'project' | 'task' | 'chat' | 'project_update' | 'other'): string {
     switch (source) {
       case 'project':
         return 'projects';
@@ -333,6 +335,10 @@ export class FileService {
         return 'tasks';
       case 'chat':
         return 'chats';
+      case 'project_update':
+        return 'project-updates';
+      case 'other':
+        return 'other';
       default:
         return 'general';
     }
@@ -405,7 +411,7 @@ export class FileService {
       projectId: file.projectId || undefined,
       taskId: file.taskId || undefined,
       chatId: file.chatId || undefined,
-      source: file.source,
+      source: file.source || '',
       createdAt: file.createdAt,
       updatedAt: file.updatedAt,
     };

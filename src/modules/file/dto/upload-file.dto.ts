@@ -5,6 +5,8 @@ export enum FileSource {
   PROJECT = 'project',
   TASK = 'task',
   CHAT = 'chat',
+  PROJECT_UPDATE = 'project_update',
+  OTHER = 'other',
 }
 
 /**
@@ -18,12 +20,13 @@ export class UploadFileDto {
   })
   file: Express.Multer.File;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     enum: FileSource,
-    description: 'Source of the file (project, task, or chat)',
+    description: 'Source of the file (project, task, chat, project_update, or other)',
   })
   @IsEnum(FileSource)
-  source: FileSource;
+  @IsOptional()
+  source?: FileSource;
 
   @ApiPropertyOptional({
     description: 'Project ID (required if source is project)',
@@ -45,4 +48,11 @@ export class UploadFileDto {
   @IsOptional()
   @IsUUID()
   chatId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Project Update ID (required if source is project_update)',
+  })
+  @IsOptional()
+  @IsUUID()
+  projectUpdateId?: string;
 }

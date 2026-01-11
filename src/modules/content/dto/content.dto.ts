@@ -205,13 +205,14 @@ export class UploadFileDto {
   @IsNotEmpty()
   mimeType: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description: 'File source',
     example: 'project',
-    enum: ['chat', 'project', 'task'],
+    enum: ['chat', 'project', 'task', 'project_update', 'other'],
   })
-  @IsEnum(['chat', 'project', 'task'])
-  source: 'chat' | 'project' | 'task';
+  @IsEnum(['chat', 'project', 'task', 'project_update', 'other'])
+  @IsOptional()
+  source?: 'chat' | 'project' | 'task' | 'project_update' | 'other';
 }
 
 /**
@@ -268,6 +269,16 @@ export class CreateProjectUpdateDto {
   @IsString()
   @IsNotEmpty()
   body: string;
+
+  @ApiPropertyOptional({
+    description: 'Array of file IDs to attach to this update',
+    example: ['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'],
+    type: [String],
+  })
+  @IsArray()
+  @IsUUID('4', { each: true })
+  @IsOptional()
+  fileIds?: string[];
 }
 
 /**
@@ -290,6 +301,16 @@ export class UpdateProjectUpdateDto {
   @IsNotEmpty()
   @IsOptional()
   body?: string;
+
+  @ApiPropertyOptional({
+    description: 'Array of file IDs to attach to this update',
+    example: ['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'],
+    type: [String],
+  })
+  @IsArray()
+  @IsUUID('4', { each: true })
+  @IsOptional()
+  fileIds?: string[];
 }
 
 /**
@@ -327,6 +348,9 @@ export class ProjectUpdateResponseDto {
 
   @ApiProperty({ example: "We're on track and making great progress." })
   body: string;
+
+  @ApiProperty({ description: 'Attached files', type: [ContentFileResponseDto] })
+  files: ContentFileResponseDto[];
 
   @ApiProperty({ example: '2024-01-15T10:30:00Z' })
   createdAt: Date;

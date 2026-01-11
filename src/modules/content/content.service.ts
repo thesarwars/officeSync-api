@@ -349,6 +349,14 @@ export class ContentService {
       })
       .returning();
 
+    // If fileIds provided, link files to this update
+    if (createDto.fileIds && createDto.fileIds.length > 0) {
+      await this.db
+        .update(files)
+        .set({ projectUpdateId: update.id })
+        .where(and(inArray(files.id, createDto.fileIds), isNull(files.deletedAt)));
+    }
+
     return this.transformProjectUpdateToDto(update);
   }
 
@@ -396,6 +404,23 @@ export class ContentService {
       .where(eq(projectUpdates.id, updateId))
       .returning();
 
+    // If fileIds provided, replace existing file associations
+    if (updateDto.fileIds !== undefined) {
+      // First, unlink all existing files
+      await this.db
+        .update(files)
+        .set({ projectUpdateId: null })
+        .where(and(eq(files.projectUpdateId, updateId), isNull(files.deletedAt)));
+
+      // Then link the new files if any
+      if (updateDto.fileIds.length > 0) {
+        await this.db
+          .update(files)
+          .set({ projectUpdateId: updateId })
+          .where(and(inArray(files.id, updateDto.fileIds), isNull(files.deletedAt)));
+      }
+    }
+
     return this.transformProjectUpdateToDto(updated);
   }
 
@@ -417,7 +442,14 @@ export class ContentService {
       throw new ForbiddenException('You can only delete your own updates');
     }
 
+    // Soft delete the project update
     await this.db.update(projectUpdates).set({ deletedAt: new Date() }).where(eq(projectUpdates.id, updateId));
+
+    // Also soft delete all related files
+    await this.db
+      .update(files)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(files.projectUpdateId, updateId), isNull(files.deletedAt)));
   }
 
   // ============================================================
@@ -535,7 +567,7 @@ export class ContentService {
       bucket: file.bucket,
       sizeBytes: file.sizeBytes,
       mimeType: file.mimeType,
-      source: file.source,
+      source: file.source ?? '',
       createdAt: file.createdAt,
       updatedAt: file.updatedAt,
     };
@@ -578,12 +610,22 @@ export class ContentService {
       throw new NotFoundException('Update author not found');
     }
 
+    // Fetch attached files
+    const attachedFiles = await this.db
+      .select()
+      .from(files)
+      .where(and(eq(files.projectUpdateId, update.id), isNull(files.deletedAt)))
+      .orderBy(desc(files.createdAt));
+
+    const filesData = await Promise.all(attachedFiles.map((file) => this.transformFileToDto(file)));
+
     return {
       id: update.id,
       projectId: update.projectId,
       updateType: updateTypeData,
       author: authorData,
       body: update.body,
+      files: filesData,
       createdAt: update.createdAt,
       updatedAt: update.updatedAt,
     };
