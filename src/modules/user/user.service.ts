@@ -491,4 +491,46 @@ export class UserService {
       updatedAt: user.updatedAt,
     }));
   }
+
+  /**
+   * Get all projects assigned to a user (lead or assignee)
+   */
+  async getMyProjects(userId: string, tenantId: string): Promise<any[]> {
+    this.logger.log(`Finding projects for user: ${userId} in tenant: ${tenantId}`);
+
+    // Find projects where user is lead OR in assignees array
+    const userProjects = await this.db
+      .select()
+      .from(projects)
+      .where(
+        and(
+          eq(projects.tenantId, tenantId),
+          or(eq(projects.leadId, userId), sql`${projects.assignees} @> ARRAY[${userId}]::uuid[]`),
+          isNull(projects.deletedAt),
+        ),
+      );
+
+    return userProjects;
+  }
+
+  /**
+   * Get all tasks assigned to a user
+   */
+  async getMyTasks(userId: string, tenantId: string): Promise<any[]> {
+    this.logger.log(`Finding tasks for user: ${userId} in tenant: ${tenantId}`);
+
+    // Find tasks where user is in assignees array
+    const userTasks = await this.db
+      .select()
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.tenantId, tenantId),
+          sql`${tasks.assignees} @> ARRAY[${userId}]::uuid[]`,
+          isNull(tasks.deletedAt),
+        ),
+      );
+
+    return userTasks;
+  }
 }
