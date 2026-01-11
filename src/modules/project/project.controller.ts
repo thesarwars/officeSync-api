@@ -29,7 +29,6 @@ import {
   CreateNoteDto,
   UpdateNoteDto,
   NoteResponseDto,
-  UploadFileDto,
   ContentFileResponseDto,
   CreateProjectUpdateDto,
   UpdateProjectUpdateDto,
@@ -427,45 +426,6 @@ export class ProjectController {
   })
   async getFiles(@Param('id', ParseUUIDPipe) id: string): Promise<ContentFileResponseDto[]> {
     return this.contentService.getFiles('project', id);
-  }
-
-  /**
-   * Upload a file to a project
-   */
-  @Post(':id/files')
-  @ApiOperation({
-    summary: 'Upload file',
-    description: 'Upload a file to a project',
-  })
-  @ApiParam({ name: 'id', description: 'Project UUID' })
-  @ApiResponse({
-    status: 201,
-    description: 'File uploaded successfully',
-    type: ContentFileResponseDto,
-  })
-  async uploadFile(
-    @CurrentTenant() tenantId: string,
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() user: JwtPayload,
-    @Body() uploadDto: UploadFileDto,
-  ): Promise<ContentFileResponseDto> {
-    return this.contentService.uploadFile(tenantId, user.id, id, null, null, uploadDto);
-  }
-
-  /**
-   * Delete a file
-   */
-  @Delete(':id/files/:fileId')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({
-    summary: 'Delete file',
-    description: 'Delete a project file',
-  })
-  @ApiParam({ name: 'id', description: 'Project UUID' })
-  @ApiParam({ name: 'fileId', description: 'File UUID' })
-  @ApiResponse({ status: 204, description: 'File deleted successfully' })
-  async deleteFile(@Param('fileId', ParseUUIDPipe) fileId: string, @CurrentUser() user: JwtPayload): Promise<void> {
-    return this.contentService.deleteFile(fileId, user.id);
   }
 
   // ============================================================
