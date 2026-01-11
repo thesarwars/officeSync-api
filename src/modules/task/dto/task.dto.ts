@@ -88,6 +88,12 @@ export class CreateTaskDto {
   @IsOptional()
   @IsString()
   subjectSnapshot?: string;
+
+  @ApiPropertyOptional({ description: 'Array of file UUIDs to attach to the task', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  fileIds?: string[];
 }
 
 /**

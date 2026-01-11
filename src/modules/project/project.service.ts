@@ -22,6 +22,7 @@ import { taskSequences } from '../task/schema/task.schema';
 import { users } from '../user/schema/user.schema';
 import { teams } from '../team/schema/team.schema';
 import { EmailService } from '../email/email.service';
+import { FileService } from '../file/file.service';
 
 /**
  * Project Service
@@ -33,6 +34,7 @@ export class ProjectService {
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     private readonly logger: Logger,
     private readonly emailService: EmailService,
+    private readonly fileService: FileService,
   ) {}
 
   /**
@@ -98,6 +100,14 @@ export class ProjectService {
         conversationId: createDto.conversationId,
         subjectSnapshot: createDto.subjectSnapshot,
       });
+    }
+
+    // Link files if provided
+    if (createDto.fileIds && createDto.fileIds.length > 0) {
+      await Promise.all(
+        createDto.fileIds.map((fileId) => this.fileService.linkFile(fileId, tenantId, 'project', project.id)),
+      );
+      this.logger.log(`Linked ${createDto.fileIds.length} file(s) to project: ${project.id}`);
     }
 
     this.logger.log(`Project created successfully: ${project.id} with identifier: ${identifier}`);
@@ -182,10 +192,13 @@ export class ProjectService {
       }
     }
 
+    // Destructure fileIds from updateDto to handle separately
+    const { fileIds, ...projectUpdateData } = updateDto;
+
     const [updatedProject] = await this.db
       .update(projects)
       .set({
-        ...updateDto,
+        ...projectUpdateData,
         updatedAt: new Date(),
       })
       .where(eq(projects.id, projectId))
@@ -193,6 +206,12 @@ export class ProjectService {
 
     if (!updatedProject) {
       throw new BadRequestException('Failed to update project');
+    }
+
+    // Link files if provided in update
+    if (fileIds && fileIds.length > 0) {
+      await Promise.all(fileIds.map((fileId) => this.fileService.linkFile(fileId, tenantId, 'project', projectId)));
+      this.logger.log(`Linked ${fileIds.length} file(s) to project: ${projectId}`);
     }
 
     this.logger.log(`Project updated successfully: ${projectId}`);

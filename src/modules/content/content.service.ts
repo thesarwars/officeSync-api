@@ -20,7 +20,7 @@ import {
   UpdateNoteDto,
   NoteResponseDto,
   UploadFileDto,
-  FileResponseDto,
+  ContentFileResponseDto,
   CreateProjectUpdateDto,
   UpdateProjectUpdateDto,
   ProjectUpdateResponseDto,
@@ -270,7 +270,7 @@ export class ContentService {
     taskId: string | null,
     chatId: string | null,
     uploadDto: UploadFileDto,
-  ): Promise<FileResponseDto> {
+  ): Promise<ContentFileResponseDto> {
     const [file] = await this.db
       .insert(files)
       .values({
@@ -294,7 +294,7 @@ export class ContentService {
   /**
    * Get all files for a project or task
    */
-  async getFiles(source: 'project' | 'task', entityId: string): Promise<FileResponseDto[]> {
+  async getFiles(source: 'project' | 'task', entityId: string): Promise<ContentFileResponseDto[]> {
     const condition = source === 'project' ? eq(files.projectId, entityId) : eq(files.taskId, entityId);
 
     const result = await this.db
@@ -509,7 +509,7 @@ export class ContentService {
   /**
    * Transform file to DTO with related objects
    */
-  private async transformFileToDto(file: File): Promise<FileResponseDto> {
+  private async transformFileToDto(file: File): Promise<ContentFileResponseDto> {
     // Fetch uploader
     const [uploaderData] = await this.db
       .select({

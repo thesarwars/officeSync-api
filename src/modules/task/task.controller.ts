@@ -25,7 +25,7 @@ import {
   UpdateNoteDto,
   NoteResponseDto,
   UploadFileDto,
-  FileResponseDto,
+  ContentFileResponseDto,
 } from '../content/dto/content.dto';
 
 /**
@@ -425,9 +425,9 @@ export class TaskController {
   @ApiResponse({
     status: 200,
     description: 'Files retrieved successfully',
-    type: [FileResponseDto],
+    type: [ContentFileResponseDto],
   })
-  async getFiles(@Param('id', ParseUUIDPipe) id: string): Promise<FileResponseDto[]> {
+  async getFiles(@Param('id', ParseUUIDPipe) id: string): Promise<ContentFileResponseDto[]> {
     return this.contentService.getFiles('task', id);
   }
 
@@ -443,14 +443,14 @@ export class TaskController {
   @ApiResponse({
     status: 201,
     description: 'File uploaded successfully',
-    type: FileResponseDto,
+    type: ContentFileResponseDto,
   })
   async uploadFile(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: JwtPayload,
     @Body() uploadDto: UploadFileDto,
-  ): Promise<FileResponseDto> {
+  ): Promise<ContentFileResponseDto> {
     return this.contentService.uploadFile(tenantId, user.id, null, id, null, uploadDto);
   }
 

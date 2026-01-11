@@ -7,6 +7,7 @@ import { tasks, taskEmails, taskSequences, Task, TaskEmail } from './schema/task
 import { taskStatuses } from '../settings/schema/settings.schema';
 import { ProjectService } from '../project/project.service';
 import { EmailService } from '../email/email.service';
+import { FileService } from '../file/file.service';
 import {
   TaskPriority,
   CreateTaskDto,
@@ -37,6 +38,7 @@ export class TaskService {
     private readonly logger: Logger,
     private readonly projectService: ProjectService,
     private readonly emailService: EmailService,
+    private readonly fileService: FileService,
   ) {}
 
   /**
@@ -115,6 +117,13 @@ export class TaskService {
         messageId: createDto.messageId,
         subjectSnapshot: createDto.subjectSnapshot,
       });
+    }
+
+    // Link files if provided
+    if (createDto.fileIds && createDto.fileIds.length > 0) {
+      await Promise.all(
+        createDto.fileIds.map((fileId) => this.fileService.linkFile(fileId, tenantId, 'task', task.id)),
+      );
     }
 
     this.logger.log(`Task created successfully: ${task.id} with identifier: ${taskIdentifier}`);
@@ -257,10 +266,13 @@ export class TaskService {
       }
     }
 
+    // Extract fileIds before updating task
+    const { fileIds, ...taskUpdateData } = updateDto;
+
     const [updatedTask] = await this.db
       .update(tasks)
       .set({
-        ...updateDto,
+        ...taskUpdateData,
         updatedAt: new Date(),
       })
       .where(eq(tasks.id, taskId))
@@ -268,6 +280,11 @@ export class TaskService {
 
     if (!updatedTask) {
       throw new BadRequestException('Failed to update task');
+    }
+
+    // Link files if provided
+    if (fileIds && fileIds.length > 0) {
+      await Promise.all(fileIds.map((fileId) => this.fileService.linkFile(fileId, tenantId, 'task', taskId)));
     }
 
     this.logger.log(`Task updated successfully: ${taskId}`);

@@ -96,6 +96,12 @@ export class CreateProjectDto {
   @IsOptional()
   @IsString()
   subjectSnapshot?: string;
+
+  @ApiPropertyOptional({ description: 'Array of file UUIDs to attach to the project', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  fileIds?: string[];
 }
 
 /**

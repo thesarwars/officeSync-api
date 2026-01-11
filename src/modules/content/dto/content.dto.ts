@@ -215,9 +215,9 @@ export class UploadFileDto {
 }
 
 /**
- * DTO for file response with related objects
+ * DTO for file response with related objects (Content module legacy)
  */
-export class FileResponseDto {
+export class ContentFileResponseDto {
   @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
   id: string;
 
