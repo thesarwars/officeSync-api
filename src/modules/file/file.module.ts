@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { DatabaseModule } from '../../core/db';
 import { FileController } from './file.controller';
@@ -11,7 +11,7 @@ import { UserModule } from '../user/user.module';
  * File module for handling file uploads, downloads, and management
  */
 @Module({
-  imports: [ConfigModule, DatabaseModule, UserModule],
+  imports: [ConfigModule, DatabaseModule, forwardRef(() => UserModule)],
   controllers: [FileController],
   providers: [FileService, StorageService, FileAccessGuard],
   exports: [FileService, StorageService],
