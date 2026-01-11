@@ -57,7 +57,13 @@ export const envSchema = z.object({
   MS_INTEGRATION_REDIRECT_URI: z.string().url('MS_INTEGRATION_REDIRECT_URI must be a valid URL'),
   MS_GRAPH_API_ENDPOINT: z.string().url().default('https://graph.microsoft.com/v1.0'),
 
-  // S3-compatible storage
+  // Storage Configuration
+  STORAGE_MODE: z.enum(['local', 's3']).default('local'),
+  STORAGE_LOCAL_BASE_PATH: z.string().default('./public/uploads'),
+  STORAGE_MAX_FILE_SIZE: z.string().default('104857600').transform(Number).pipe(z.number().min(1)), // 100MB default
+  STORAGE_ALLOWED_MIME_TYPES: z.string().optional(), // Comma-separated list, optional
+
+  // S3-compatible storage (when STORAGE_MODE=s3)
   S3_ENDPOINT: z.string().url().optional(),
   S3_REGION: z.string().default('us-east-1'),
   S3_BUCKET: z.string().optional(),

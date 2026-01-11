@@ -111,11 +111,13 @@ export const files = pgTable('files', {
   uploaderId: uuid('uploader_id')
     .notNull()
     .references(() => users.id),
+  originalName: text('original_name'),
   url: text('url').notNull(),
   key: text('key').notNull(),
   bucket: text('bucket').notNull(),
   sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
   mimeType: text('mime_type').notNull(),
+  metadata: jsonb('metadata').$type<Record<string, any>>(),
   projectId: uuid('project_id').references(() => projects.id, {
     onDelete: 'set null',
   }),
