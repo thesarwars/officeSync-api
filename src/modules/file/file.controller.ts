@@ -38,15 +38,16 @@ export class FileController {
   constructor(private readonly fileService: FileService) {}
 
   @Post('upload')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Upload a file',
-    description: 'Upload a file immediately. Resource IDs (projectId, taskId, chatId) are optional and can be linked later using the /files/:id/link endpoint. This allows uploading files during resource creation.'
+    description:
+      'Upload a file immediately. Resource IDs (projectId, taskId, chatId, projectUpdateId) are optional and can be linked later using the /files/:id/link endpoint. This allows uploading files during resource creation.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['file', 'source'],
+      required: ['file'],
       properties: {
         file: {
           type: 'string',
@@ -54,23 +55,28 @@ export class FileController {
         },
         source: {
           type: 'string',
-          enum: ['project', 'task', 'chat'],
-          description: 'Source category of the file',
+          enum: ['project', 'task', 'chat', 'project_update', 'other'],
+          description: 'Source of the file (project, task, chat, project_update, or other)',
         },
         projectId: {
           type: 'string',
           format: 'uuid',
-          description: 'Optional: Project ID to link immediately',
+          description: 'Optional: Project ID to link with projects immediately',
         },
         taskId: {
           type: 'string',
           format: 'uuid',
-          description: 'Optional: Task ID to link immediately',
+          description: 'Optional: Task ID to link with tasks immediately',
         },
         chatId: {
           type: 'string',
           format: 'uuid',
-          description: 'Optional: Chat ID to link immediately',
+          description: 'Optional: Chat ID to link with chats immediately',
+        },
+        projectUpdateId: {
+          type: 'string',
+          format: 'uuid',
+          description: 'Optional: Project Update ID to link with project updates immediately',
         },
       },
     },
