@@ -74,17 +74,14 @@ export class FileService {
       // Upload to storage
       await this.storageService.uploadFile(file.buffer, key, bucket, file.mimetype);
 
-      // Get public URL
-      const url = this.storageService.getPublicUrl(key, bucket);
-
-      // Save file metadata to database
+      // Save file metadata to database with temporary URL
       const [fileRecord] = await this.db
         .insert(files)
         .values({
           tenantId,
           uploaderId,
           originalName: file.originalname,
-          url,
+          url: '', // Temporary, will be updated below
           key,
           bucket,
           sizeBytes: file.size,
@@ -98,8 +95,18 @@ export class FileService {
         })
         .returning();
 
-      this.logger.log(`File uploaded successfully: ${fileRecord.id}`);
-      return this.toResponseDto(fileRecord);
+      // Generate public URL using the file ID
+      const url = this.storageService.getPublicUrl(fileRecord.id);
+
+      // Update the file record with the correct URL
+      const [updatedFileRecord] = await this.db
+        .update(files)
+        .set({ url })
+        .where(eq(files.id, fileRecord.id))
+        .returning();
+
+      this.logger.log(`File uploaded successfully: ${updatedFileRecord.id}`);
+      return this.toResponseDto(updatedFileRecord);
     } catch (error) {
       this.logger.error(`Failed to upload file: ${error.message}`, error.stack);
       throw new InternalServerErrorException('Failed to upload file');
@@ -202,7 +209,7 @@ export class FileService {
   async linkFile(
     fileId: string,
     tenantId: string,
-    linkType: 'project' | 'task' | 'chat',
+    linkType: 'project' | 'task' | 'chat' | 'project_update',
     resourceId: string,
   ): Promise<FileResponseDto> {
     const file = await this.db.query.files.findFirst({
@@ -221,6 +228,8 @@ export class FileService {
       updateData.taskId = resourceId;
     } else if (linkType === 'chat') {
       updateData.chatId = resourceId;
+    } else if (linkType === 'project_update') {
+      updateData.projectUpdateId = resourceId;
     }
 
     const [updated] = await this.db.update(files).set(updateData).where(eq(files.id, fileId)).returning();
@@ -236,7 +245,7 @@ export class FileService {
   async unlinkFile(
     fileId: string,
     tenantId: string,
-    linkType: 'project' | 'task' | 'chat',
+    linkType: 'project' | 'task' | 'chat' | 'project_update',
   ): Promise<FileResponseDto> {
     const file = await this.db.query.files.findFirst({
       where: and(eq(files.id, fileId), eq(files.tenantId, tenantId), isNull(files.deletedAt)),
@@ -254,6 +263,8 @@ export class FileService {
       updateData.taskId = null;
     } else if (linkType === 'chat') {
       updateData.chatId = null;
+    } else if (linkType === 'project_update') {
+      updateData.projectUpdateId = null;
     }
 
     const [updated] = await this.db.update(files).set(updateData).where(eq(files.id, fileId)).returning();

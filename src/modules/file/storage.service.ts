@@ -329,19 +329,21 @@ export class StorageService {
   }
 
   /**
-   * Get public URL for file (local mode only)
-   * @param key File key (path within bucket)
-   * @param bucket Bucket name
-   * @returns Public URL
+   * Get public URL for file
+   * Returns authenticated API endpoint URL for local storage
+   * Returns S3 URL for S3 storage
+   * @param fileId File ID from database
+   * @returns Shareable URL
    */
-  getPublicUrl(key: string, bucket: string): string {
+  getPublicUrl(fileId: string): string {
     if (this.storageMode === 's3') {
-      // For S3, you might want to return the S3 URL or use signed URLs
-      return `${this.configService.get('S3_ENDPOINT', { infer: true })}/${this.s3Bucket}/${bucket}/${key}`;
+      // For S3, this would need the full key - consider using signed URLs instead
+      // This is a placeholder and should be updated based on your S3 configuration
+      throw new Error('S3 public URL generation requires file key. Use getSignedUrl instead.');
     } else {
-      // For local storage, construct URL based on your server's public path
-      const baseUrl = (this.configService.get('CLIENT_URL', { infer: true }) || 'http://localhost:4000').replace(/\/+$/, '');
-      return `${baseUrl}/uploads/${bucket}/${key}`;
+      // For local storage, return the authenticated view endpoint
+      const baseUrl = this.configService.get('API_URL', { infer: true })?.replace(/\/+$/, '') || 'http://localhost:3000';
+      return `${baseUrl}/files/${fileId}/view`;
     }
   }
 }

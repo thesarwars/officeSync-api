@@ -13,6 +13,9 @@ export const envSchema = z.object({
 
   // Frontend / Client URL
   CLIENT_URL: z.string().url('CLIENT_URL must be a valid URL'),
+  
+  // Backend / API URL (used for local file storage URLs)
+  API_URL: z.string().url('API_URL must be a valid URL'),
 
   // Security
   CORS_ORIGIN: z.string().default('*'),
