@@ -220,6 +220,12 @@ export class TaskResponseDto {
 
   @ApiProperty({ description: 'User who created the task', type: TaskUserDto })
   createdBy: TaskUserDto;
+
+  @ApiProperty({ description: 'Task creation date' })
+  createdAt: Date | string | null;
+
+  @ApiProperty({ description: 'Last updated date' })
+  updatedAt: Date | string | null;
 }
 
 /**

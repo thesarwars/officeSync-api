@@ -537,6 +537,8 @@ export class TaskService {
       team,
       assignees: assigneesList,
       createdBy: creatorData,
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
     };
   }
 

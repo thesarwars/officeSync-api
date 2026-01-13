@@ -211,6 +211,12 @@ export class ProjectResponseDto {
 
   @ApiProperty({ description: 'User who created the project', type: ProjectUserDto })
   createdBy: ProjectUserDto;
+
+  @ApiProperty({ description: 'Project creation date' })
+  createdAt?: Date | string | null;
+
+  @ApiProperty({ description: 'Last updated date' })
+  updatedAt?: Date | string | null;
 }
 
 /**

@@ -531,6 +531,8 @@ export class ProjectService {
       lead,
       assignees: assigneesList,
       createdBy: creatorData,
+      createdAt: project.createdAt,
+      updatedAt: project.updatedAt,
     };
   }
 
