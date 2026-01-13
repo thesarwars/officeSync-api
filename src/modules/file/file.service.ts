@@ -410,7 +410,6 @@ export class FileService {
 
     return {
       id: file.id,
-      tenantId: file.tenantId,
       uploader: uploaderData || { id: file.uploaderId, displayName: 'Unknown User', email: '', avatarUrl: null },
       originalName: file.originalName || 'unnamed',
       url: file.url,

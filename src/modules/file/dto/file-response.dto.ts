@@ -24,9 +24,6 @@ export class FileResponseDto {
   @ApiProperty({ description: 'File ID' })
   id: string;
 
-  @ApiProperty({ description: 'Tenant ID' })
-  tenantId: string;
-
   @ApiProperty({ description: 'Uploader user data', type: FileUploaderDto })
   uploader: FileUploaderDto;
 
@@ -60,7 +57,7 @@ export class FileResponseDto {
   @ApiPropertyOptional({ description: 'Associated chat ID' })
   chatId?: string;
 
-  @ApiProperty({ description: 'File source (project, task, or chat)' })
+  @ApiProperty({ description: 'File source (project, task, chat, project_update or other)' })
   source: string;
 
   @ApiProperty({ description: 'Created at timestamp' })

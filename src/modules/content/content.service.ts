@@ -561,7 +561,8 @@ export class ContentService {
 
     return {
       id: file.id,
-      uploader: uploaderData,
+      uploader: uploaderData ?? { id: file.uploaderId, displayName: 'Unknown User', email: '', avatarUrl: null },
+      originalName: file.originalName ?? 'unnamed',
       url: file.url,
       key: file.key,
       bucket: file.bucket,

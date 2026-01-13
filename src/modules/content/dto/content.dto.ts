@@ -72,8 +72,8 @@ export class ContentUserDto {
   @ApiPropertyOptional({ description: 'User avatar URL' })
   avatarUrl?: string | null;
 
-  @ApiProperty({ description: 'User role' })
-  role: string;
+  @ApiPropertyOptional({ description: 'User role' })
+  role: string | null;
 }
 
 /**
@@ -219,34 +219,40 @@ export class UploadFileDto {
  * DTO for file response with related objects (Content module legacy)
  */
 export class ContentFileResponseDto {
-  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
+  @ApiProperty({ description: 'File ID', example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
   id: string;
 
   @ApiProperty({ description: 'File uploader', type: ContentUserDto })
   uploader: ContentUserDto;
 
-  @ApiProperty({ example: 'https://s3.amazonaws.com/bucket/file.pdf' })
+  @ApiProperty({ description: 'Original filename', example: 'file.pdf' })
+  originalName: string;
+
+  @ApiProperty({ description: 'Public URL to access the file', example: 'https://s3.amazonaws.com/bucket/file.pdf' })
   url: string;
 
-  @ApiProperty({ example: 'files/2024/01/file.pdf' })
+  @ApiProperty({ description: 'Storage key', example: '80e31f78-ea91-4672-bb6d-c568fa6fe5f4.pdf' })
   key: string;
 
-  @ApiProperty({ example: 'officesync-uploads' })
+  @ApiProperty({ description: 'Storage bucket', example: 'projects' })
   bucket: string;
 
-  @ApiProperty({ example: 1024000 })
+  @ApiProperty({ description: 'File size in bytes', example: 1024000 })
   sizeBytes: number;
 
-  @ApiProperty({ example: 'application/pdf' })
+  @ApiProperty({ description: 'MIME type', example: 'application/pdf' })
   mimeType: string;
 
-  @ApiProperty({ example: 'project' })
+  @ApiPropertyOptional({ description: 'Additional file metadata', example: { type: 'document', encoding: '7bit' } })
+  metadata?: Record<string, any>;
+
+  @ApiProperty({ description: 'File source (project, task, chat, project_update or other)' })
   source: string;
 
-  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  @ApiProperty({ description: 'Created at timestamp', example: '2024-01-15T10:30:00Z' })
   createdAt: Date;
 
-  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  @ApiProperty({ description: 'Updated at timestamp', example: '2024-01-15T10:30:00Z' })
   updatedAt: Date;
 }
 
