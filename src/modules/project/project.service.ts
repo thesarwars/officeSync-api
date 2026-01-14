@@ -1,5 +1,5 @@
 import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
-import { eq, and, isNull, inArray } from 'drizzle-orm';
+import { eq, and, isNull, inArray, desc, asc, sql } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { Logger } from 'nestjs-pino';
@@ -23,6 +23,13 @@ import { users } from '../user/schema/user.schema';
 import { teams } from '../team/schema/team.schema';
 import { EmailService } from '../email/email.service';
 import { FileService } from '../file/file.service';
+
+interface PaginationParams {
+  page?: number;
+  limit?: number;
+  sortBy?: string;
+  sortOrder?: 'asc' | 'desc';
+}
 
 /**
  * Project Service
@@ -116,10 +123,63 @@ export class ProjectService {
 
   /**
    * Find all projects for a tenant (non-deleted)
+   * Optionally paginated - if pagination params provided, returns paginated response
    */
-  async findAll(tenantId: string): Promise<ProjectResponseDto[]> {
+  async findAll(tenantId: string, paginationParams?: PaginationParams): Promise<ProjectResponseDto[]> {
     this.logger.log(`Finding all projects for tenant: ${tenantId}`);
 
+    const whereConditions = and(eq(projects.tenantId, tenantId), isNull(projects.deletedAt));
+
+    // If pagination parameters are provided, return paginated response
+    if (paginationParams && (paginationParams.page !== undefined || paginationParams.limit !== undefined)) {
+      const page = paginationParams.page || 1;
+      const limit = paginationParams.limit || 10;
+      const offset = (page - 1) * limit;
+      const sortBy = paginationParams.sortBy || 'createdAt';
+      const sortOrder = paginationParams.sortOrder || 'desc';
+
+      // Get total count
+      // const [{ count }] = await this.db
+      //   .select({ count: sql<number>`count(*)` })
+      //   .from(projects)
+      //   .where(whereConditions);
+
+      // const total = Number(count);
+
+      // Determine sort column - default to createdAt for any invalid field
+      let orderByClause;
+      if (sortBy === 'name') {
+        orderByClause = sortOrder === 'asc' ? asc(projects.name) : desc(projects.name);
+      } else if (sortBy === 'identifier') {
+        orderByClause = sortOrder === 'asc' ? asc(projects.identifier) : desc(projects.identifier);
+      } else if (sortBy === 'updatedAt') {
+        orderByClause = sortOrder === 'asc' ? asc(projects.updatedAt) : desc(projects.updatedAt);
+      } else {
+        // Default to createdAt
+        orderByClause = sortOrder === 'asc' ? asc(projects.createdAt) : desc(projects.createdAt);
+      }
+
+      // Get paginated data
+      const allProjects = await this.db
+        .select({
+          project: projects,
+          status: projectStatuses,
+          team: teams,
+          lead: users,
+        })
+        .from(projects)
+        .leftJoin(projectStatuses, and(eq(projects.statusId, projectStatuses.id), isNull(projectStatuses.deletedAt)))
+        .leftJoin(teams, and(eq(projects.teamId, teams.id), isNull(teams.deletedAt)))
+        .leftJoin(users, and(eq(projects.leadId, users.id), isNull(users.deletedAt)))
+        .where(whereConditions)
+        .orderBy(orderByClause)
+        .limit(limit)
+        .offset(offset);
+
+      return await Promise.all(allProjects.map((row) => this.transformToResponseDto(row.project)));
+    }
+
+    // Otherwise, return all projects (no pagination)
     const allProjects = await this.db
       .select({
         project: projects,
@@ -131,7 +191,7 @@ export class ProjectService {
       .leftJoin(projectStatuses, and(eq(projects.statusId, projectStatuses.id), isNull(projectStatuses.deletedAt)))
       .leftJoin(teams, and(eq(projects.teamId, teams.id), isNull(teams.deletedAt)))
       .leftJoin(users, and(eq(projects.leadId, users.id), isNull(users.deletedAt)))
-      .where(and(eq(projects.tenantId, tenantId), isNull(projects.deletedAt)));
+      .where(whereConditions);
 
     // Transform to response DTOs with related objects
     return Promise.all(allProjects.map((row) => this.transformToResponseDto(row.project)));

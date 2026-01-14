@@ -1,5 +1,5 @@
 import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
-import { eq, and, isNull, or, inArray } from 'drizzle-orm';
+import { eq, and, isNull, or, inArray, desc, asc, sql } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { Logger } from 'nestjs-pino';
@@ -25,6 +25,13 @@ import {
 import { users } from '../user/schema/user.schema';
 import { teams } from '../team/schema/team.schema';
 import { projects } from '../project/schema/project.schema';
+
+interface PaginationParams {
+  page?: number;
+  limit?: number;
+  sortBy?: string;
+  sortOrder?: 'asc' | 'desc';
+}
 
 /**
  * Task Service
@@ -190,9 +197,10 @@ export class TaskService {
 
   /**
    * Find all tasks for a tenant (non-deleted)
-   * Can be filtered by projectId or other criteria in the future
+   * Can be filtered by projectId
+   * Optionally paginated - if pagination params provided, returns paginated response
    */
-  async findAll(tenantId: string, projectId?: string): Promise<TaskResponseDto[]> {
+  async findAll(tenantId: string, projectId?: string, paginationParams?: PaginationParams): Promise<TaskResponseDto[]> {
     this.logger.log(`Finding all tasks for tenant: ${tenantId}`);
 
     const conditions = [eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)];
@@ -201,10 +209,53 @@ export class TaskService {
       conditions.push(eq(tasks.projectId, projectId));
     }
 
-    const allTasks = await this.db
-      .select()
-      .from(tasks)
-      .where(and(...conditions));
+    const whereConditions = and(...conditions);
+
+    // If pagination parameters are provided, return paginated response
+    if (paginationParams && (paginationParams.page !== undefined || paginationParams.limit !== undefined)) {
+      const page = paginationParams.page || 1;
+      const limit = paginationParams.limit || 10;
+      const offset = (page - 1) * limit;
+      const sortBy = paginationParams.sortBy || 'createdAt';
+      const sortOrder = paginationParams.sortOrder || 'desc';
+
+      // Get total count
+      // const [{ count }] = await this.db
+      //   .select({ count: sql<number>`count(*)` })
+      //   .from(tasks)
+      //   .where(whereConditions);
+
+      // const total = Number(count);
+
+      // Determine sort column - default to createdAt for any invalid field
+      let orderByClause;
+      if (sortBy === 'name') {
+        orderByClause = sortOrder === 'asc' ? asc(tasks.name) : desc(tasks.name);
+      } else if (sortBy === 'taskIdentifier') {
+        orderByClause = sortOrder === 'asc' ? asc(tasks.taskIdentifier) : desc(tasks.taskIdentifier);
+      } else if (sortBy === 'updatedAt') {
+        orderByClause = sortOrder === 'asc' ? asc(tasks.updatedAt) : desc(tasks.updatedAt);
+      } else if (sortBy === 'priority') {
+        orderByClause = sortOrder === 'asc' ? asc(tasks.priority) : desc(tasks.priority);
+      } else {
+        // Default to createdAt
+        orderByClause = sortOrder === 'asc' ? asc(tasks.createdAt) : desc(tasks.createdAt);
+      }
+
+      // Get paginated data
+      const allTasks = await this.db
+        .select()
+        .from(tasks)
+        .where(whereConditions)
+        .orderBy(orderByClause)
+        .limit(limit)
+        .offset(offset);
+
+      return await Promise.all(allTasks.map((task) => this.transformToResponseDto(task)));
+    }
+
+    // Otherwise, return all tasks (no pagination)
+    const allTasks = await this.db.select().from(tasks).where(whereConditions);
 
     // Transform to response DTOs with related objects
     return Promise.all(allTasks.map((task) => this.transformToResponseDto(task)));

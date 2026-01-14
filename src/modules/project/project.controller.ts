@@ -6,12 +6,13 @@ import {
   Delete,
   Body,
   Param,
+  Query,
   UseGuards,
   HttpCode,
   HttpStatus,
   ParseUUIDPipe,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { ProjectService } from './project.service';
 import {
   CreateProjectDto,
@@ -82,20 +83,35 @@ export class ProjectController {
   }
 
   /**
-   * Get all projects
+   * Get all projects (with optional pagination)
    */
   @Get()
   @ApiOperation({
     summary: 'Get all projects',
-    description: 'Retrieve all projects for the current tenant',
+    description: 'Retrieve all projects for the current tenant. Optionally paginated using query parameters.',
   })
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (1-based)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of items per page (max: 100)' })
+  @ApiQuery({
+    name: 'sortBy',
+    required: false,
+    type: String,
+    description: 'Field to sort paginated results by (name, identifier, updatedAt, createdAt; default: createdAt)',
+  })
+  @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'], description: 'Sort order (default: desc)' })
   @ApiResponse({
     status: 200,
     description: 'Projects retrieved successfully',
     type: [ProjectResponseDto],
   })
-  async findAll(@CurrentTenant() tenantId: string): Promise<ProjectResponseDto[]> {
-    return this.service.findAll(tenantId);
+  async findAll(
+    @CurrentTenant() tenantId: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: 'asc' | 'desc',
+  ): Promise<ProjectResponseDto[]> {
+    return this.service.findAll(tenantId, { page, limit, sortBy, sortOrder });
   }
 
   /**

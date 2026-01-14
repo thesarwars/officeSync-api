@@ -1,6 +1,12 @@
 import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  DeleteObjectCommand,
+  HeadObjectCommand,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, unlinkSync } from 'fs';
 import { join } from 'path';
@@ -342,7 +348,8 @@ export class StorageService {
       throw new Error('S3 public URL generation requires file key. Use getSignedUrl instead.');
     } else {
       // For local storage, return the authenticated view endpoint
-      const baseUrl = this.configService.get('API_URL', { infer: true })?.replace(/\/+$/, '') || 'http://localhost:3000';
+      const baseUrl =
+        this.configService.get('API_URL', { infer: true })?.replace(/\/+$/, '') || 'http://localhost:3000';
       return `${baseUrl}/files/${fileId}/view`;
     }
   }

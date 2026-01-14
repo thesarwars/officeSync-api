@@ -65,21 +65,38 @@ export class TaskController {
   }
 
   /**
-   * Get all tasks (optionally filtered by projectId)
+   * Get all tasks (optionally filtered by projectId, with optional pagination)
    */
   @Get()
   @ApiOperation({
     summary: 'Get all tasks',
-    description: 'Retrieve all tasks for the current tenant, optionally filtered by project',
+    description: 'Retrieve all tasks for the current tenant, optionally filtered by project and paginated',
   })
   @ApiQuery({ name: 'projectId', required: false, description: 'Filter tasks by project UUID' })
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (1-based)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of items per page (max: 100)' })
+  @ApiQuery({
+    name: 'sortBy',
+    required: false,
+    type: String,
+    description:
+      'Field to sort paginated results by (name, taskIdentifier, updatedAt, priority, createdAt; default: createdAt)',
+  })
+  @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'], description: 'Sort order (default: desc)' })
   @ApiResponse({
     status: 200,
     description: 'Tasks retrieved successfully',
     type: [TaskResponseDto],
   })
-  async findAll(@CurrentTenant() tenantId: string, @Query('projectId') projectId?: string): Promise<TaskResponseDto[]> {
-    return this.service.findAll(tenantId, projectId);
+  async findAll(
+    @CurrentTenant() tenantId: string,
+    @Query('projectId') projectId?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: 'asc' | 'desc',
+  ): Promise<TaskResponseDto[]> {
+    return this.service.findAll(tenantId, projectId, { page, limit, sortBy, sortOrder });
   }
 
   /**
@@ -430,5 +447,4 @@ export class TaskController {
   async getFiles(@Param('id', ParseUUIDPipe) id: string): Promise<ContentFileResponseDto[]> {
     return this.contentService.getFiles('task', id);
   }
-
 }
