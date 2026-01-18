@@ -134,17 +134,24 @@ export class TimelineService {
         .where(inArray(users.id, actorIds)),
     ]);
 
-    // Fetch related data for updates (update types) and tasks (statuses)
+    // Fetch related data for updates (update types, files) and tasks (statuses)
     const updateTypeIds = [...new Set(updatesData.map((u) => u.updateTypeId))].filter(Boolean);
     const taskStatusIds = [...new Set(tasksData.map((t) => t.statusId))].filter(Boolean) as string[];
+    const projectUpdateIds = updatesData.map((u) => u.id);
 
-    const [updateTypesData, taskStatusesData] = await Promise.all([
+    const [updateTypesData, taskStatusesData, updateFilesData] = await Promise.all([
       updateTypeIds.length > 0
         ? this.db.select().from(projectUpdateTypes).where(inArray(projectUpdateTypes.id, updateTypeIds))
         : ([] as (typeof projectUpdateTypes.$inferSelect)[]),
       taskStatusIds.length > 0
         ? this.db.select().from(taskStatuses).where(inArray(taskStatuses.id, taskStatusIds))
         : ([] as (typeof taskStatuses.$inferSelect)[]),
+      projectUpdateIds.length > 0
+        ? this.db
+            .select()
+            .from(files)
+            .where(and(inArray(files.projectUpdateId, projectUpdateIds), isNull(files.deletedAt)))
+        : ([] as (typeof files.$inferSelect)[]),
     ]);
 
     // Create lookup maps for fast access
@@ -156,6 +163,34 @@ export class TimelineService {
     const actorMap = new Map(actorsData.map((a) => [a.id, a]));
     const updateTypeMap = new Map(updateTypesData.map((ut) => [ut.id, ut]));
     const taskStatusMap = new Map(taskStatusesData.map((ts) => [ts.id, ts]));
+
+    // Group files by project update ID
+    const updateFilesMap = new Map<string, (typeof files.$inferSelect)[]>();
+    updateFilesData.forEach((file) => {
+      if (file.projectUpdateId) {
+        if (!updateFilesMap.has(file.projectUpdateId)) {
+          updateFilesMap.set(file.projectUpdateId, []);
+        }
+        updateFilesMap.get(file.projectUpdateId)!.push(file);
+      }
+    });
+
+    // Fetch uploaders for update files
+    const updateFileUploaderIds = [...new Set(updateFilesData.map((f) => f.uploaderId))];
+    const updateFileUploadersData =
+      updateFileUploaderIds.length > 0
+        ? await this.db
+            .select({
+              id: users.id,
+              displayName: users.displayName,
+              email: users.email,
+              avatarUrl: users.avatarUrl,
+              role: users.role,
+            })
+            .from(users)
+            .where(inArray(users.id, updateFileUploaderIds))
+        : [];
+    const updateFileUploaderMap = new Map(updateFileUploadersData.map((u) => [u.id, u]));
 
     // Transform to response DTOs
     return timelineEvents.map((event) => {
@@ -170,6 +205,23 @@ export class TimelineService {
         const update = updateMap.get(event.entityId);
         const updateType = update ? updateTypeMap.get(update.updateTypeId) : undefined;
         if (update && updateType) {
+          // Get files attached to this update
+          const updateFiles = updateFilesMap.get(update.id) || [];
+          const transformedFiles = updateFiles.map((file) => ({
+            id: file.id,
+            uploader: updateFileUploaderMap.get(file.uploaderId)!,
+            originalName: file.originalName || 'unnamed',
+            url: file.url,
+            key: file.key,
+            bucket: file.bucket,
+            sizeBytes: file.sizeBytes,
+            mimeType: file.mimeType,
+            metadata: file.metadata || undefined,
+            source: file.source || 'other',
+            createdAt: file.createdAt,
+            updatedAt: file.updatedAt,
+          }));
+
           baseEvent.update = {
             id: update.id,
             projectId: update.projectId,
@@ -181,7 +233,7 @@ export class TimelineService {
             },
             author: actorMap.get(event.actorId)!,
             body: update.body,
-            files: [], // Files will be fetched separately if needed
+            files: transformedFiles,
             createdAt: update.createdAt,
             updatedAt: update.updatedAt,
           };
