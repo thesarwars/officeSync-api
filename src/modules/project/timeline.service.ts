@@ -192,6 +192,23 @@ export class TimelineService {
         : [];
     const updateFileUploaderMap = new Map(updateFileUploadersData.map((u) => [u.id, u]));
 
+    // Fetch assignees for tasks
+    const allAssigneeIds = [...new Set(tasksData.flatMap((t) => t.assignees || []))];
+    const assigneesData =
+      allAssigneeIds.length > 0
+        ? await this.db
+            .select({
+              id: users.id,
+              displayName: users.displayName,
+              email: users.email,
+              avatarUrl: users.avatarUrl,
+              role: users.role,
+            })
+            .from(users)
+            .where(inArray(users.id, allAssigneeIds))
+        : [];
+    const assigneeMap = new Map(assigneesData.map((u) => [u.id, u]));
+
     // Transform to response DTOs
     return timelineEvents.map((event) => {
       const baseEvent: TimelineEventDto = {
@@ -288,6 +305,12 @@ export class TimelineService {
         const task = taskMap.get(event.entityId);
         if (task) {
           const status = task.statusId ? taskStatusMap.get(task.statusId) : null;
+          
+          // Get assignees for this task
+          const taskAssignees = (task.assignees || [])
+            .map((assigneeId) => assigneeMap.get(assigneeId))
+            .filter((assignee) => assignee !== undefined);
+
           baseEvent.task = {
             id: task.id,
             taskIdentifier: task.taskIdentifier,
@@ -301,7 +324,7 @@ export class TimelineService {
                 }
               : null,
             creator: actorMap.get(event.actorId)!,
-            assignees: [], // Assignees will be hydrated if needed
+            assignees: taskAssignees,
             createdAt: task.createdAt,
           };
         }
