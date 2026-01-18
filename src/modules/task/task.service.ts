@@ -1,4 +1,4 @@
-import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, forwardRef } from '@nestjs/common';
 import { eq, and, isNull, or, inArray, desc, asc, sql } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
@@ -25,6 +25,7 @@ import {
 import { users } from '../user/schema/user.schema';
 import { teams } from '../team/schema/team.schema';
 import { projects } from '../project/schema/project.schema';
+import { TimelineLoggerService } from '../project/timeline-logger.service';
 
 interface PaginationParams {
   page?: number;
@@ -46,6 +47,8 @@ export class TaskService {
     private readonly projectService: ProjectService,
     private readonly emailService: EmailService,
     private readonly fileService: FileService,
+    @Inject(forwardRef(() => TimelineLoggerService))
+    private readonly timelineLogger: TimelineLoggerService,
   ) {}
 
   /**
@@ -131,6 +134,19 @@ export class TaskService {
       await Promise.all(
         createDto.fileIds.map((fileId) => this.fileService.linkFile(fileId, tenantId, 'task', task.id)),
       );
+    }
+
+    // Log to project timeline if task is linked to a project
+    if (createDto.projectId) {
+      await this.timelineLogger.logEvent({
+        tenantId,
+        projectId: createDto.projectId,
+        eventType: 'project.task.created',
+        entityType: 'task',
+        entityId: task.id,
+        actorId: userId,
+        eventTimestamp: task.createdAt,
+      });
     }
 
     this.logger.log(`Task created successfully: ${task.id} with identifier: ${taskIdentifier}`);

@@ -20,6 +20,7 @@ export * from './modules/integration/schema/integration.schema';
 
 // Project schemas
 export * from './modules/project/schema/project.schema';
+export * from './modules/project/schema/project-timeline.schema';
 
 // Task schemas
 export * from './modules/task/schema/task.schema';

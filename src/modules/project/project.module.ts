@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ProjectController } from './project.controller';
 import { ProjectService } from './project.service';
+import { TimelineService } from './timeline.service';
+import { TimelineLoggerService } from './timeline-logger.service';
 import { DatabaseModule } from '../../core/db';
 import { ContentService } from '../content/content.service';
 import { GanttService } from '../gantt/gantt.service';
@@ -15,7 +17,7 @@ import { FileModule } from '../file/file.module';
 @Module({
   imports: [DatabaseModule, EmailModule, FileModule],
   controllers: [ProjectController],
-  providers: [ProjectService, ContentService, GanttService, SettingsService],
-  exports: [ProjectService],
+  providers: [ProjectService, TimelineService, TimelineLoggerService, ContentService, GanttService, SettingsService],
+  exports: [ProjectService, TimelineLoggerService],
 })
 export class ProjectModule {}

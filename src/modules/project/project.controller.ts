@@ -43,6 +43,8 @@ import {
   UpdateGanttLabelEventDto,
   GanttLabelEventResponseDto,
 } from '../gantt/dto/gantt.dto';
+import { TimelineService } from './timeline.service';
+import { TimelineQueryDto, TimelineResponseDto } from './dto/timeline.dto';
 
 /**
  * Project Controller
@@ -57,6 +59,7 @@ export class ProjectController {
     private readonly service: ProjectService,
     private readonly contentService: ContentService,
     private readonly ganttService: GanttService,
+    private readonly timelineService: TimelineService,
   ) {}
 
   /**
@@ -180,6 +183,44 @@ export class ProjectController {
   async remove(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
     return this.service.remove(tenantId, id);
   }
+
+  // ============================================================
+  // Timeline
+  // ============================================================
+
+  /**
+   * Get project timeline
+   * Returns a unified timeline of all project events:
+   * - Project updates
+   * - Comments
+   * - Notes
+   * - Files uploaded
+   * - Tasks created
+   */
+  @Get(':id/timeline')
+  @ApiOperation({
+    summary: 'Get project timeline',
+    description:
+      'Retrieve unified timeline of project updates, comments, notes, files, and task creations, ordered by creation time (descending)',
+  })
+  @ApiParam({ name: 'id', description: 'Project UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Timeline retrieved successfully',
+    type: TimelineResponseDto,
+  })
+  @ApiResponse({ status: 404, description: 'Project not found' })
+  async getTimeline(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: TimelineQueryDto,
+  ): Promise<TimelineResponseDto> {
+    return this.timelineService.getProjectTimeline(tenantId, id, query);
+  }
+
+  // ============================================================
+  // Email Linking
+  // ============================================================
 
   /**
    * Link an email conversation to a project

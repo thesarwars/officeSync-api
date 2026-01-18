@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, Inject } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, Inject, forwardRef } from '@nestjs/common';
 import { eq, and, isNull, desc, inArray } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
@@ -29,6 +29,8 @@ import {
 } from './dto/content.dto';
 import { users } from '../user/schema/user.schema';
 import { projectUpdateTypes } from '../settings/schema/settings.schema';
+import { TimelineLoggerService } from '../project/timeline-logger.service';
+import { projects } from '../project/schema/project.schema';
 
 /**
  * Content Service
@@ -36,7 +38,11 @@ import { projectUpdateTypes } from '../settings/schema/settings.schema';
  */
 @Injectable()
 export class ContentService {
-  constructor(@Inject(DRIZZLE_CLIENT) private readonly db: Database) {}
+  constructor(
+    @Inject(DRIZZLE_CLIENT) private readonly db: Database,
+    @Inject(forwardRef(() => TimelineLoggerService))
+    private readonly timelineLogger: TimelineLoggerService,
+  ) {}
 
   // ============================================================
   // Comments
@@ -62,6 +68,23 @@ export class ContentService {
         mentions: createDto.mentions || [],
       })
       .returning();
+
+    // Log to project timeline if comment is on a project
+    if (entityType === 'project') {
+      const [project] = await this.db.select().from(projects).where(eq(projects.id, entityId)).limit(1);
+
+      if (project) {
+        await this.timelineLogger.logEvent({
+          tenantId: project.tenantId,
+          projectId: entityId,
+          eventType: 'project.comment',
+          entityType: 'comment',
+          entityId: comment.id,
+          actorId: authorId,
+          eventTimestamp: comment.createdAt,
+        });
+      }
+    }
 
     return this.transformCommentToDto(comment);
   }
@@ -190,6 +213,23 @@ export class ContentService {
       })
       .returning();
 
+    // Log to project timeline if note is on a project
+    if (entityType === 'project' && entityId) {
+      const [project] = await this.db.select().from(projects).where(eq(projects.id, entityId)).limit(1);
+
+      if (project) {
+        await this.timelineLogger.logEvent({
+          tenantId: project.tenantId,
+          projectId: entityId,
+          eventType: 'project.note',
+          entityType: 'note',
+          entityId: note.id,
+          actorId: authorId,
+          eventTimestamp: note.createdAt,
+        });
+      }
+    }
+
     return this.transformNoteToDto(note);
   }
 
@@ -288,6 +328,19 @@ export class ContentService {
       })
       .returning();
 
+    // Log to project timeline if file is uploaded to a project
+    if (projectId) {
+      await this.timelineLogger.logEvent({
+        tenantId,
+        projectId,
+        eventType: 'project.file',
+        entityType: 'file',
+        entityId: file.id,
+        actorId: uploaderId,
+        eventTimestamp: file.createdAt,
+      });
+    }
+
     return this.transformFileToDto(file);
   }
 
@@ -355,6 +408,21 @@ export class ContentService {
         .update(files)
         .set({ projectUpdateId: update.id })
         .where(and(inArray(files.id, createDto.fileIds), isNull(files.deletedAt)));
+    }
+
+    // Log to project timeline
+    const [project] = await this.db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
+
+    if (project) {
+      await this.timelineLogger.logEvent({
+        tenantId: project.tenantId,
+        projectId,
+        eventType: 'project.update',
+        entityType: 'project_update',
+        entityId: update.id,
+        actorId: authorId,
+        eventTimestamp: update.createdAt,
+      });
     }
 
     return this.transformProjectUpdateToDto(update);
@@ -618,7 +686,9 @@ export class ContentService {
       .where(and(eq(files.projectUpdateId, update.id), isNull(files.deletedAt)))
       .orderBy(desc(files.createdAt));
 
-    const filesData = await Promise.all(attachedFiles.map((file) => this.transformFileToDto(file)));
+    const filesData = attachedFiles
+      ? await Promise.all(attachedFiles.map((file) => this.transformFileToDto(file)))
+      : [];
 
     return {
       id: update.id,
