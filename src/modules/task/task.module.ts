@@ -7,6 +7,7 @@ import { EmailModule } from '../email/email.module';
 import { FileModule } from '../file/file.module';
 import { ContentService } from '../content/content.service';
 import { SettingsService } from '../settings/settings.service';
+import { ActivityModule } from '../activity/activity.module';
 
 /**
  * Task Module
@@ -14,7 +15,7 @@ import { SettingsService } from '../settings/settings.service';
  * Depends on ProjectModule for task identifier generation
  */
 @Module({
-  imports: [DatabaseModule, ProjectModule, EmailModule, FileModule],
+  imports: [DatabaseModule, ProjectModule, EmailModule, FileModule, ActivityModule],
   controllers: [TaskController],
   providers: [TaskService, ContentService, SettingsService],
   exports: [TaskService],

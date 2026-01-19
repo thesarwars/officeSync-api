@@ -9,13 +9,14 @@ import { GanttService } from '../gantt/gantt.service';
 import { SettingsService } from '../settings/settings.service';
 import { EmailModule } from '../email/email.module';
 import { FileModule } from '../file/file.module';
+import { ActivityModule } from '../activity/activity.module';
 
 /**
  * Project Module
  * Handles project management and email linking
  */
 @Module({
-  imports: [DatabaseModule, EmailModule, FileModule],
+  imports: [DatabaseModule, EmailModule, FileModule, ActivityModule],
   controllers: [ProjectController],
   providers: [ProjectService, TimelineService, TimelineLoggerService, ContentService, GanttService, SettingsService],
   exports: [ProjectService, TimelineLoggerService],

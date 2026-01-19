@@ -27,6 +27,8 @@ import {
   UploadFileDto,
   ContentFileResponseDto,
 } from '../content/dto/content.dto';
+import { ActivityService } from '../activity/activity.service';
+import { ActivityFilterDto, ActivityPageResponseDto } from '../activity/dto/activity.dto';
 
 /**
  * Task Controller
@@ -40,6 +42,7 @@ export class TaskController {
   constructor(
     private readonly service: TaskService,
     private readonly contentService: ContentService,
+    private readonly activityService: ActivityService,
   ) {}
 
   /**
@@ -184,6 +187,38 @@ export class TaskController {
   async remove(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
     return this.service.remove(tenantId, id);
   }
+
+  // ============================================================
+  // Activities
+  // ============================================================
+
+  /**
+   * Get task activities with filtering and pagination
+   */
+  @Get(':id/activities')
+  @ApiOperation({
+    summary: 'Get task activities',
+    description:
+      'Retrieve activity log for a task with optional filters (action types, actor, date range) and pagination',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Activities retrieved successfully',
+    type: ActivityPageResponseDto,
+  })
+  @ApiResponse({ status: 404, description: 'Task not found' })
+  async getActivities(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() filters: ActivityFilterDto,
+  ): Promise<ActivityPageResponseDto> {
+    return this.activityService.findByEntity(tenantId, 'task', id, filters);
+  }
+
+  // ============================================================
+  // Email Messages
+  // ============================================================
 
   /**
    * Link an email message to a task

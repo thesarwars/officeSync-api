@@ -35,6 +35,8 @@ import {
   UpdateProjectUpdateDto,
   ProjectUpdateResponseDto,
 } from '../content/dto/content.dto';
+import { ActivityService } from '../activity/activity.service';
+import { ActivityFilterDto, ActivityPageResponseDto } from '../activity/dto/activity.dto';
 import { GanttService } from '../gantt/gantt.service';
 import {
   UpdateGanttTaskDurationDto,
@@ -60,6 +62,7 @@ export class ProjectController {
     private readonly contentService: ContentService,
     private readonly ganttService: GanttService,
     private readonly timelineService: TimelineService,
+    private readonly activityService: ActivityService,
   ) {}
 
   /**
@@ -216,6 +219,34 @@ export class ProjectController {
     @Query() query: TimelineQueryDto,
   ): Promise<TimelineResponseDto> {
     return this.timelineService.getProjectTimeline(tenantId, id, query);
+  }
+
+  // ============================================================
+  // Activities
+  // ============================================================
+
+  /**
+   * Get project activities with filtering and pagination
+   */
+  @Get(':id/activities')
+  @ApiOperation({
+    summary: 'Get project activities',
+    description:
+      'Retrieve activity log for a project with optional filters (action types, actor, date range) and pagination',
+  })
+  @ApiParam({ name: 'id', description: 'Project UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Activities retrieved successfully',
+    type: ActivityPageResponseDto,
+  })
+  @ApiResponse({ status: 404, description: 'Project not found' })
+  async getActivities(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() filters: ActivityFilterDto,
+  ): Promise<ActivityPageResponseDto> {
+    return this.activityService.findByEntity(tenantId, 'project', id, filters);
   }
 
   // ============================================================
