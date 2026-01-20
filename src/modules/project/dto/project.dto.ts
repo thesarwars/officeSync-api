@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { IsString, IsOptional, IsEnum, IsUUID, IsArray, IsNumber, IsDateString, Min } from 'class-validator';
 import { Exclude, Expose } from 'class-transformer';
+import { ProjectUpdateResponseDto } from '../../content/dto/content.dto';
 
 /**
  * Project priority enum
@@ -223,6 +224,12 @@ export class ProjectResponseDto {
 
   @ApiProperty({ description: 'Last updated date' })
   updatedAt?: Date | string | null;
+
+  @ApiProperty({ description: 'Array of currently active label IDs', type: [String] })
+  activeLabelIds: string[];
+
+  @ApiPropertyOptional({ description: 'Latest project update', type: () => ProjectUpdateResponseDto })
+  latestUpdate?: ProjectUpdateResponseDto | null;
 }
 
 /**

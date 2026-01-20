@@ -3,7 +3,10 @@ import { eq, and, isNull, inArray, desc, asc, sql } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { projects, projectEmails, Project, ProjectEmail } from './schema/project.schema';
-import { projectStatuses } from '../settings/schema/settings.schema';
+import { projectStatuses, projectUpdateTypes } from '../settings/schema/settings.schema';
+import { projectLabelToggles } from '../settings/schema/toggles.schema';
+import { projectUpdates } from '../content/schema/content.schema';
+import { ProjectUpdateResponseDto } from '../content/dto/content.dto';
 import {
   ProjectPriority,
   CreateProjectDto,
@@ -583,6 +586,69 @@ export class ProjectService {
       throw new NotFoundException('Project creator not found');
     }
 
+    // Fetch active label IDs
+    const activeLabelData = await this.db
+      .select({ labelId: projectLabelToggles.labelId })
+      .from(projectLabelToggles)
+      .where(
+        and(
+          eq(projectLabelToggles.projectId, project.id),
+          eq(projectLabelToggles.isActive, true),
+          isNull(projectLabelToggles.deletedAt),
+        ),
+      );
+    const activeLabelIds = activeLabelData.map((item) => item.labelId);
+
+    // Fetch latest project update
+    let latestUpdate: ProjectUpdateResponseDto | null = null;
+    const [latestUpdateData] = await this.db
+      .select({
+        id: projectUpdates.id,
+        projectId: projectUpdates.projectId,
+        updateTypeId: projectUpdates.updateTypeId,
+        updateTypeName: projectUpdateTypes.name,
+        updateTypeIcon: projectUpdateTypes.icon,
+        updateTypeColor: projectUpdateTypes.color,
+        authorId: projectUpdates.authorId,
+        authorDisplayName: users.displayName,
+        authorEmail: users.email,
+        authorAvatarUrl: users.avatarUrl,
+        authorRole: users.role,
+        body: projectUpdates.body,
+        createdAt: projectUpdates.createdAt,
+        updatedAt: projectUpdates.updatedAt,
+      })
+      .from(projectUpdates)
+      .innerJoin(projectUpdateTypes, eq(projectUpdates.updateTypeId, projectUpdateTypes.id))
+      .innerJoin(users, eq(projectUpdates.authorId, users.id))
+      .where(and(eq(projectUpdates.projectId, project.id), isNull(projectUpdates.deletedAt)))
+      .orderBy(desc(projectUpdates.createdAt))
+      .limit(1);
+
+    if (latestUpdateData) {
+      latestUpdate = {
+        id: latestUpdateData.id,
+        projectId: latestUpdateData.projectId,
+        updateType: {
+          id: latestUpdateData.updateTypeId,
+          name: latestUpdateData.updateTypeName,
+          icon: latestUpdateData.updateTypeIcon,
+          color: latestUpdateData.updateTypeColor,
+        },
+        author: {
+          id: latestUpdateData.authorId,
+          displayName: latestUpdateData.authorDisplayName,
+          email: latestUpdateData.authorEmail,
+          avatarUrl: latestUpdateData.authorAvatarUrl,
+          role: latestUpdateData.authorRole,
+        },
+        body: latestUpdateData.body,
+        files: [], // Files are not needed in this lightweight response
+        createdAt: latestUpdateData.createdAt,
+        updatedAt: latestUpdateData.updatedAt,
+      };
+    }
+
     return {
       id: project.id,
       identifier: project.identifier,
@@ -601,6 +667,8 @@ export class ProjectService {
       createdBy: creatorData,
       createdAt: project.createdAt,
       updatedAt: project.updatedAt,
+      activeLabelIds,
+      latestUpdate,
     };
   }
 
