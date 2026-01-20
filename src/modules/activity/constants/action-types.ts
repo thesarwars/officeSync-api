@@ -39,6 +39,8 @@ export const SPECIFIC_ACTIONS = {
   NOTE_ADDED: 'note_added',
   FILE_UPLOADED: 'file_uploaded',
   UPDATE_POSTED: 'update_posted',
+  UPDATE_CHANGED: 'update_changed',
+  UPDATE_REMOVED: 'update_removed',
 
   // Email/message integration
   EMAIL_LINKED: 'email_linked',
@@ -89,6 +91,8 @@ export const ACTION_CATEGORIES = {
     SPECIFIC_ACTIONS.NOTE_ADDED,
     SPECIFIC_ACTIONS.FILE_UPLOADED,
     SPECIFIC_ACTIONS.UPDATE_POSTED,
+    SPECIFIC_ACTIONS.UPDATE_CHANGED,
+    SPECIFIC_ACTIONS.UPDATE_REMOVED,
   ],
   INTEGRATION: [
     SPECIFIC_ACTIONS.EMAIL_LINKED,
