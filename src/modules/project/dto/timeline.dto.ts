@@ -78,7 +78,7 @@ export class TimelineTaskDto {
   @ApiProperty({ description: 'Assignees', type: [ContentUserDto] })
   assignees: ContentUserDto[];
 
-  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  @ApiProperty({ example: '2026-01-15T10:30:00Z' })
   createdAt: Date;
 }
 

@@ -1,10 +1,11 @@
-import { Injectable, NotFoundException, Inject } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Inject, Logger } from '@nestjs/common';
 import { eq, and, isNull, inArray } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
-import { ganttTasks, ganttLabelEvents, type GanttTask, type GanttLabelEvent } from './schema/gantt.schema';
 import { tasks } from '../task/schema/task.schema';
+import { projects } from '../project/schema/project.schema';
 import { taskStatuses, projectLabels } from '../settings/schema/settings.schema';
+import { projectLabelToggles } from '../settings/schema/toggles.schema';
 import { users } from '../user/schema/user.schema';
 import {
   UpdateGanttTaskDurationDto,
@@ -23,6 +24,8 @@ import {
  */
 @Injectable()
 export class GanttService {
+  private readonly logger = new Logger(GanttService.name);
+
   constructor(@Inject(DRIZZLE_CLIENT) private readonly db: Database) {}
 
   // ============================================================
@@ -31,48 +34,53 @@ export class GanttService {
 
   /**
    * Get complete gantt chart data for a project
+   * Fetches real-time data from tasks and project_label_toggles tables
    */
   async getGanttData(tenantId: string, projectId: string): Promise<GanttChartResponseDto> {
-    // Get all gantt tasks with task details and status
-    const ganttTasksData = await this.db
+    this.logger.log(`Getting gantt data for project: ${projectId}`);
+
+    // Verify project exists and belongs to tenant
+    const [project] = await this.db
+      .select()
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.tenantId, tenantId), isNull(projects.deletedAt)))
+      .limit(1);
+
+    if (!project) {
+      throw new NotFoundException('Project not found');
+    }
+
+    // Get all tasks for this project with status details
+    const tasksData = await this.db
       .select({
-        taskId: ganttTasks.taskId,
+        taskId: tasks.id,
         name: tasks.name,
         statusName: taskStatuses.name,
         statusColor: taskStatuses.color,
-        startTime: ganttTasks.startTime,
-        endTime: ganttTasks.endTime,
+        startDate: tasks.startDate,
+        endDate: tasks.endDate,
       })
-      .from(ganttTasks)
-      .innerJoin(tasks, eq(ganttTasks.taskId, tasks.id))
-      .leftJoin(taskStatuses, eq(tasks.statusId, taskStatuses.id))
-      .where(
-        and(
-          eq(ganttTasks.tenantId, tenantId),
-          eq(ganttTasks.projectId, projectId),
-          isNull(ganttTasks.deletedAt),
-          isNull(tasks.deletedAt),
-        ),
-      );
+      .from(tasks)
+      .leftJoin(taskStatuses, and(eq(tasks.statusId, taskStatuses.id), isNull(taskStatuses.deletedAt)))
+      .where(and(eq(tasks.tenantId, tenantId), eq(tasks.projectId, projectId), isNull(tasks.deletedAt)));
 
-    // Get all label events with label details
+    // Get all label toggle events for this project
     const labelEventsData = await this.db
       .select({
-        eventId: ganttLabelEvents.id,
-        labelId: ganttLabelEvents.labelId,
+        eventId: projectLabelToggles.id,
+        labelId: projectLabelToggles.labelId,
         labelName: projectLabels.name,
         labelColor: projectLabels.color,
         labelIcon: projectLabels.icon,
-        activeFrom: ganttLabelEvents.activeFrom,
-        activeTo: ganttLabelEvents.activeTo,
+        activeFrom: projectLabelToggles.activeFrom,
+        activeTo: projectLabelToggles.activeTo,
       })
-      .from(ganttLabelEvents)
-      .innerJoin(projectLabels, eq(ganttLabelEvents.labelId, projectLabels.id))
+      .from(projectLabelToggles)
+      .innerJoin(projectLabels, eq(projectLabelToggles.labelId, projectLabels.id))
       .where(
         and(
-          eq(ganttLabelEvents.tenantId, tenantId),
-          eq(ganttLabelEvents.projectId, projectId),
-          isNull(ganttLabelEvents.deletedAt),
+          eq(projectLabelToggles.projectId, projectId),
+          isNull(projectLabelToggles.deletedAt),
           isNull(projectLabels.deletedAt),
         ),
       );
@@ -92,20 +100,25 @@ export class GanttService {
       labelsMap.get(event.labelId)!.events.push({
         eventId: event.eventId,
         activeFrom: event.activeFrom,
-        activeTo: event.activeTo,
+        activeTo: event.activeTo || new Date(), // Use current time if still active
       });
     }
 
     return {
       projectId,
-      tasks: ganttTasksData.map((task) => ({
-        taskId: task.taskId,
-        name: task.name,
-        status: task.statusName || 'No Status',
-        color: task.statusColor || '#808080',
-        startTime: task.startTime,
-        endTime: task.endTime,
-      })),
+      tasks: tasksData
+        .filter((task) => task.startDate) // Only include tasks with start date
+        .map((task) => {
+          const endDate = task.endDate || new Date().toISOString().split('T')[0]; // Use today if no end date
+          return {
+            taskId: task.taskId,
+            name: task.name,
+            status: task.statusName || 'No Status',
+            color: task.statusColor || '#808080',
+            startTime: new Date(`${task.startDate}T00:00:00Z`),
+            endTime: new Date(`${endDate}T23:59:59Z`),
+          };
+        }),
       labels: Array.from(labelsMap.values()),
     };
   }
@@ -115,7 +128,8 @@ export class GanttService {
   // ============================================================
 
   /**
-   * Update task duration in gantt chart and sync with task dates
+   * Update task duration directly in tasks table
+   * Validates that task belongs to the specified project and tenant
    */
   async updateTaskDuration(
     tenantId: string,
@@ -123,69 +137,70 @@ export class GanttService {
     taskId: string,
     dto: UpdateGanttTaskDurationDto,
   ): Promise<GanttTaskResponseDto> {
-    // Check if gantt task exists
-    const [existing] = await this.db
-      .select()
-      .from(ganttTasks)
-      .where(
-        and(
-          eq(ganttTasks.tenantId, tenantId),
-          eq(ganttTasks.projectId, projectId),
-          eq(ganttTasks.taskId, taskId),
-          isNull(ganttTasks.deletedAt),
-        ),
-      );
+    this.logger.log(`Updating task duration for task: ${taskId}`);
 
-    if (!existing) {
-      throw new NotFoundException('Gantt task not found');
+    // Validate that at least one field is provided
+    if (!dto.startTime && !dto.endTime) {
+      throw new BadRequestException('At least one of startTime or endTime must be provided');
     }
 
-    const startTime = new Date(dto.startTime);
-    const endTime = new Date(dto.endTime);
+    // Verify task exists, belongs to project, and belongs to tenant
+    const [task] = await this.db
+      .select()
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.id, taskId),
+          eq(tasks.tenantId, tenantId),
+          eq(tasks.projectId, projectId),
+          isNull(tasks.deletedAt),
+        ),
+      )
+      .limit(1);
 
-    // Update both gantt task and the actual task dates in a transaction
-    await this.db.transaction(async (tx) => {
-      // Update gantt task duration
-      await tx
-        .update(ganttTasks)
-        .set({
-          startTime,
-          endTime,
-        })
-        .where(eq(ganttTasks.id, existing.id));
+    if (!task) {
+      throw new NotFoundException('Task not found or does not belong to this project');
+    }
 
-      // Update the actual task's start_date and end_date
-      await tx
-        .update(tasks)
-        .set({
-          startDate: startTime.toISOString().split('T')[0], // Convert to date string (YYYY-MM-DD)
-          endDate: endTime.toISOString().split('T')[0],
-        })
-        .where(eq(tasks.id, taskId));
-    });
+    // Build update object - only update fields that are provided
+    const updateData: any = {
+      updatedAt: new Date(),
+    };
+
+    if (dto.startTime) {
+      const startTime = new Date(dto.startTime);
+      updateData.startDate = startTime.toISOString().split('T')[0]; // Convert to date string (YYYY-MM-DD)
+    }
+
+    if (dto.endTime) {
+      const endTime = new Date(dto.endTime);
+      updateData.endDate = endTime.toISOString().split('T')[0];
+    }
+
+    // Update task's dates
+    await this.db.update(tasks).set(updateData).where(eq(tasks.id, taskId));
 
     // Fetch updated task with status info
     const [taskData] = await this.db
       .select({
-        taskId: ganttTasks.taskId,
+        taskId: tasks.id,
         name: tasks.name,
         statusName: taskStatuses.name,
         statusColor: taskStatuses.color,
-        startTime: ganttTasks.startTime,
-        endTime: ganttTasks.endTime,
+        startDate: tasks.startDate,
+        endDate: tasks.endDate,
       })
-      .from(ganttTasks)
-      .innerJoin(tasks, eq(ganttTasks.taskId, tasks.id))
+      .from(tasks)
       .leftJoin(taskStatuses, eq(tasks.statusId, taskStatuses.id))
-      .where(eq(ganttTasks.id, existing.id));
+      .where(eq(tasks.id, taskId));
 
     return {
       taskId: taskData.taskId,
       name: taskData.name,
       status: taskData.statusName || 'No Status',
       color: taskData.statusColor || '#808080',
-      startTime: taskData.startTime,
-      endTime: taskData.endTime,
+      startTime: new Date(`${taskData.startDate}T00:00:00Z`),
+      endTime: new Date(`${taskData.endDate}T23:59:59Z`),
     };
   }
 
@@ -194,242 +209,106 @@ export class GanttService {
   // ============================================================
 
   /**
-   * Create a label event for a project
-   */
-  async createLabelEvent(
-    tenantId: string,
-    projectId: string,
-    userId: string,
-    dto: CreateGanttLabelEventDto,
-  ): Promise<GanttLabelEventResponseDto> {
-    const [event] = await this.db
-      .insert(ganttLabelEvents)
-      .values({
-        tenantId,
-        projectId,
-        labelId: dto.labelId,
-        activeFrom: new Date(dto.activeFrom),
-        activeTo: new Date(dto.activeTo),
-        createdBy: userId,
-      })
-      .returning();
-
-    return this.transformLabelEventToDto(event);
-  }
-
-  /**
-   * Get all label events for a specific label in a project
-   */
-  async getLabelEvents(tenantId: string, projectId: string, labelId: string): Promise<GanttLabelEventResponseDto[]> {
-    const events = await this.db
-      .select()
-      .from(ganttLabelEvents)
-      .where(
-        and(
-          eq(ganttLabelEvents.tenantId, tenantId),
-          eq(ganttLabelEvents.projectId, projectId),
-          eq(ganttLabelEvents.labelId, labelId),
-          isNull(ganttLabelEvents.deletedAt),
-        ),
-      );
-
-    return this.transformManyLabelEventsToDtos(events);
-  }
-
-  /**
-   * Update a label event
+   * Update a label event directly in project_label_toggles table
+   * If setting activeTo, also sets isActive=false and deactivatedBy
    */
   async updateLabelEvent(
     tenantId: string,
     projectId: string,
     labelId: string,
     eventId: string,
+    userId: string,
     dto: UpdateGanttLabelEventDto,
-  ): Promise<GanttLabelEventResponseDto> {
-    // Check if event exists
+  ): Promise<void> {
+    this.logger.log(`Updating label event ${eventId} for project: ${projectId}`);
+
+    // Validate that at least one field is provided
+    if (!dto.activeFrom && !dto.activeTo) {
+      throw new BadRequestException('At least one of activeFrom or activeTo must be provided');
+    }
+
+    // Verify the toggle record exists
     const [existing] = await this.db
       .select()
-      .from(ganttLabelEvents)
+      .from(projectLabelToggles)
       .where(
         and(
-          eq(ganttLabelEvents.id, eventId),
-          eq(ganttLabelEvents.tenantId, tenantId),
-          eq(ganttLabelEvents.projectId, projectId),
-          eq(ganttLabelEvents.labelId, labelId),
-          isNull(ganttLabelEvents.deletedAt),
+          eq(projectLabelToggles.id, eventId),
+          eq(projectLabelToggles.projectId, projectId),
+          eq(projectLabelToggles.labelId, labelId),
+          isNull(projectLabelToggles.deletedAt),
         ),
-      );
+      )
+      .limit(1);
 
     if (!existing) {
       throw new NotFoundException('Label event not found');
     }
 
-    // Update the event
-    const [updated] = await this.db
-      .update(ganttLabelEvents)
-      .set({
-        ...(dto.activeFrom && { activeFrom: new Date(dto.activeFrom) }),
-        ...(dto.activeTo && { activeTo: new Date(dto.activeTo) }),
-      })
-      .where(eq(ganttLabelEvents.id, eventId))
-      .returning();
-
-    return this.transformLabelEventToDto(updated);
-  }
-
-  /**
-   * Delete a label event
-   */
-  async deleteLabelEvent(tenantId: string, projectId: string, labelId: string, eventId: string): Promise<void> {
-    // Check if event exists
-    const [existing] = await this.db
-      .select()
-      .from(ganttLabelEvents)
-      .where(
-        and(
-          eq(ganttLabelEvents.id, eventId),
-          eq(ganttLabelEvents.tenantId, tenantId),
-          eq(ganttLabelEvents.projectId, projectId),
-          eq(ganttLabelEvents.labelId, labelId),
-          isNull(ganttLabelEvents.deletedAt),
-        ),
-      );
-
-    if (!existing) {
-      throw new NotFoundException('Label event not found');
-    }
-
-    // Soft delete the event
-    await this.db.update(ganttLabelEvents).set({ deletedAt: new Date() }).where(eq(ganttLabelEvents.id, eventId));
-  }
-
-  // ============================================================
-  // Transformation Methods
-  // ============================================================
-
-  /**
-   * Transform single gantt label event to DTO with related objects
-   */
-  private async transformLabelEventToDto(event: GanttLabelEvent): Promise<GanttLabelEventResponseDto> {
-    // Fetch creator and label in parallel
-    const [creatorData, labelData] = await Promise.all([
-      // Fetch creator
-      this.db
-        .select({
-          id: users.id,
-          displayName: users.displayName,
-          email: users.email,
-          avatarUrl: users.avatarUrl,
-          role: users.role,
-        })
-        .from(users)
-        .where(and(eq(users.id, event.createdBy), isNull(users.deletedAt)))
-        .limit(1)
-        .then((results) => results[0]),
-
-      // Fetch label
-      this.db
-        .select({
-          id: projectLabels.id,
-          name: projectLabels.name,
-          color: projectLabels.color,
-          icon: projectLabels.icon,
-        })
-        .from(projectLabels)
-        .where(and(eq(projectLabels.id, event.labelId), isNull(projectLabels.deletedAt)))
-        .limit(1)
-        .then((results) => results[0]),
-    ]);
-
-    if (!creatorData) {
-      throw new NotFoundException('Creator user not found');
-    }
-
-    if (!labelData) {
-      throw new NotFoundException('Label not found');
-    }
-
-    return {
-      id: event.id,
-      projectId: event.projectId,
-      label: labelData,
-      activeFrom: event.activeFrom,
-      activeTo: event.activeTo,
-      creator: creatorData,
-      createdAt: event.createdAt,
-      updatedAt: event.updatedAt,
+    // Build update object
+    const updateData: any = {
+      updatedAt: new Date(),
     };
-  }
 
-  /**
-   * Transform multiple gantt label events to DTOs with related objects (batch optimized)
-   */
-  private async transformManyLabelEventsToDtos(events: GanttLabelEvent[]): Promise<GanttLabelEventResponseDto[]> {
-    if (events.length === 0) {
-      return [];
+    if (dto.activeFrom) {
+      updateData.activeFrom = new Date(dto.activeFrom);
     }
 
-    // Collect unique creator IDs and label IDs
-    const creatorIds = [...new Set(events.map((e) => e.createdBy))];
-    const labelIds = [...new Set(events.map((e) => e.labelId))];
+    if (dto.activeTo) {
+      updateData.activeTo = new Date(dto.activeTo);
+      updateData.isActive = false;
+      updateData.deactivatedBy = userId;
+    }
 
-    // Batch fetch creators and labels in parallel
-    const [creatorsData, labelsData] = await Promise.all([
-      // Fetch all creators
-      this.db
-        .select({
-          id: users.id,
-          displayName: users.displayName,
-          email: users.email,
-          avatarUrl: users.avatarUrl,
-          role: users.role,
-        })
-        .from(users)
-        .where(and(inArray(users.id, creatorIds), isNull(users.deletedAt))),
-
-      // Fetch all labels
-      this.db
-        .select({
-          id: projectLabels.id,
-          name: projectLabels.name,
-          color: projectLabels.color,
-          icon: projectLabels.icon,
-        })
-        .from(projectLabels)
-        .where(and(inArray(projectLabels.id, labelIds), isNull(projectLabels.deletedAt))),
-    ]);
-
-    // Create lookup maps
-    const creatorMap = new Map(creatorsData.map((u) => [u.id, u]));
-    const labelMap = new Map(labelsData.map((l) => [l.id, l]));
-
-    // Transform all events with cached data
-    return events.map((event) => {
-      const creatorData = creatorMap.get(event.createdBy);
-      const labelData = labelMap.get(event.labelId);
-
-      if (!creatorData || !labelData) {
-        throw new NotFoundException(`Missing creator or label for event ${event.id}`);
-      }
-
-      return {
-        id: event.id,
-        projectId: event.projectId,
-        label: labelData,
-        activeFrom: event.activeFrom,
-        activeTo: event.activeTo,
-        creator: creatorData,
-        createdAt: event.createdAt,
-        updatedAt: event.updatedAt,
-      };
-    });
+    // Update the toggle record
+    await this.db.update(projectLabelToggles).set(updateData).where(eq(projectLabelToggles.id, eventId));
   }
 
   /**
-   * @deprecated Use transformLabelEventToDto instead
+   * Delete a label event from project_label_toggles
+   * Soft deletes the record and if currently active, sets isActive=false, activeTo, and deactivatedBy
    */
-  private mapGanttLabelEventToDto(event: GanttLabelEvent): GanttLabelEventResponseDto {
-    // This method is now async and should not be used
-    throw new Error('Use transformLabelEventToDto instead');
+  async deleteLabelEvent(
+    tenantId: string,
+    projectId: string,
+    labelId: string,
+    eventId: string,
+    userId: string,
+  ): Promise<void> {
+    this.logger.log(`Deleting label event ${eventId} for project: ${projectId}`);
+
+    // Verify the toggle record exists
+    const [existing] = await this.db
+      .select()
+      .from(projectLabelToggles)
+      .where(
+        and(
+          eq(projectLabelToggles.id, eventId),
+          eq(projectLabelToggles.projectId, projectId),
+          eq(projectLabelToggles.labelId, labelId),
+          isNull(projectLabelToggles.deletedAt),
+        ),
+      )
+      .limit(1);
+
+    if (!existing) {
+      throw new NotFoundException('Label event not found');
+    }
+
+    // Build update object for soft delete
+    const updateData: any = {
+      deletedAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    // If the label is currently active, deactivate it
+    if (existing.isActive) {
+      updateData.isActive = false;
+      updateData.activeTo = new Date();
+      updateData.deactivatedBy = userId;
+    }
+
+    // Soft delete the toggle record
+    await this.db.update(projectLabelToggles).set(updateData).where(eq(projectLabelToggles.id, eventId));
   }
 }

@@ -101,10 +101,10 @@ export class CommentResponseDto {
   @ApiProperty({ description: 'Mentioned users', type: [ContentUserDto] })
   mentions: ContentUserDto[];
 
-  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  @ApiProperty({ example: '2026-01-15T10:30:00Z' })
   createdAt: Date;
 
-  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  @ApiProperty({ example: '2026-01-15T10:30:00Z' })
   updatedAt: Date;
 }
 
@@ -154,10 +154,10 @@ export class NoteResponseDto {
   @ApiProperty({ example: 'Important note content' })
   body: string;
 
-  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  @ApiProperty({ example: '2026-01-15T10:30:00Z' })
   createdAt: Date;
 
-  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  @ApiProperty({ example: '2026-01-15T10:30:00Z' })
   updatedAt: Date;
 }
 
@@ -249,10 +249,10 @@ export class ContentFileResponseDto {
   @ApiProperty({ description: 'File source (project, task, chat, project_update or other)' })
   source: string;
 
-  @ApiProperty({ description: 'Created at timestamp', example: '2024-01-15T10:30:00Z' })
+  @ApiProperty({ description: 'Created at timestamp', example: '2026-01-15T10:30:00Z' })
   createdAt: Date;
 
-  @ApiProperty({ description: 'Updated at timestamp', example: '2024-01-15T10:30:00Z' })
+  @ApiProperty({ description: 'Updated at timestamp', example: '2026-01-15T10:30:00Z' })
   updatedAt: Date;
 }
 
@@ -358,9 +358,9 @@ export class ProjectUpdateResponseDto {
   @ApiProperty({ description: 'Attached files', type: [ContentFileResponseDto] })
   files: ContentFileResponseDto[];
 
-  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  @ApiProperty({ example: '2026-01-15T10:30:00Z' })
   createdAt: Date;
 
-  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  @ApiProperty({ example: '2026-01-15T10:30:00Z' })
   updatedAt: Date;
 }

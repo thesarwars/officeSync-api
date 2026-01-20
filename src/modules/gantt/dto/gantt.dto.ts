@@ -42,21 +42,21 @@ export class GanttLabelDto {
  * DTO for updating task duration in gantt chart
  */
 export class UpdateGanttTaskDurationDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     description: 'Start time of the task',
-    example: '2024-01-15T09:00:00Z',
+    example: '2026-01-15T09:00:00Z',
   })
   @IsDateString()
   @IsNotEmpty()
-  startTime: string;
+  startTime?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description: 'End time of the task',
-    example: '2024-01-20T17:00:00Z',
+    example: '2026-01-20T17:00:00Z',
   })
   @IsDateString()
   @IsNotEmpty()
-  endTime: string;
+  endTime?: string;
 }
 
 /**
@@ -75,10 +75,10 @@ export class GanttTaskResponseDto {
   @ApiProperty({ example: '#3498db' })
   color: string;
 
-  @ApiProperty({ example: '2024-01-15T09:00:00Z' })
+  @ApiProperty({ example: '2026-01-15T09:00:00Z' })
   startTime: Date;
 
-  @ApiProperty({ example: '2024-01-20T17:00:00Z' })
+  @ApiProperty({ example: '2026-01-20T17:00:00Z' })
   endTime: Date;
 }
 
@@ -96,7 +96,7 @@ export class CreateGanttLabelEventDto {
 
   @ApiProperty({
     description: 'Start time of the label event',
-    example: '2024-01-15T09:00:00Z',
+    example: '2026-01-15T09:00:00Z',
   })
   @IsDateString()
   @IsNotEmpty()
@@ -104,7 +104,7 @@ export class CreateGanttLabelEventDto {
 
   @ApiProperty({
     description: 'End time of the label event',
-    example: '2024-01-20T17:00:00Z',
+    example: '2026-01-20T17:00:00Z',
   })
   @IsDateString()
   @IsNotEmpty()
@@ -117,18 +117,16 @@ export class CreateGanttLabelEventDto {
 export class UpdateGanttLabelEventDto {
   @ApiPropertyOptional({
     description: 'Start time of the label event',
-    example: '2024-01-15T09:00:00Z',
+    example: '2026-01-15T09:00:00Z',
   })
   @IsDateString()
-  @IsNotEmpty()
   activeFrom?: string;
 
   @ApiPropertyOptional({
     description: 'End time of the label event',
-    example: '2024-01-20T17:00:00Z',
+    example: '2026-01-20T17:00:00Z',
   })
   @IsDateString()
-  @IsNotEmpty()
   activeTo?: string;
 }
 
@@ -139,10 +137,10 @@ export class LabelEventDto {
   @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
   eventId: string;
 
-  @ApiProperty({ example: '2024-01-15T09:00:00Z' })
+  @ApiProperty({ example: '2026-01-15T09:00:00Z' })
   activeFrom: Date;
 
-  @ApiProperty({ example: '2024-01-20T17:00:00Z' })
+  @ApiProperty({ example: '2026-01-20T17:00:00Z' })
   activeTo: Date;
 }
 
@@ -193,18 +191,18 @@ export class GanttLabelEventResponseDto {
   @ApiProperty({ description: 'Label', type: GanttLabelDto })
   label: GanttLabelDto;
 
-  @ApiProperty({ example: '2024-01-15T09:00:00Z' })
+  @ApiProperty({ example: '2026-01-15T09:00:00Z' })
   activeFrom: Date;
 
-  @ApiProperty({ example: '2024-01-20T17:00:00Z' })
+  @ApiProperty({ example: '2026-01-20T17:00:00Z' })
   activeTo: Date;
 
   @ApiProperty({ description: 'Creator user', type: GanttUserDto })
   creator: GanttUserDto;
 
-  @ApiProperty({ example: '2024-01-10T10:00:00Z' })
+  @ApiProperty({ example: '2026-01-10T10:00:00Z' })
   createdAt: Date;
 
-  @ApiProperty({ example: '2024-01-10T10:00:00Z' })
+  @ApiProperty({ example: '2026-01-10T10:00:00Z' })
   updatedAt: Date;
 }

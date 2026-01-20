@@ -705,56 +705,10 @@ export class ProjectController {
   }
 
   /**
-   * Get label events for a specific label
-   */
-  @Get(':id/gantt/labels/:labelId/events')
-  @ApiOperation({
-    summary: 'Get label events',
-    description: 'Retrieve all events for a specific label in the gantt chart',
-  })
-  @ApiParam({ name: 'id', description: 'Project UUID' })
-  @ApiParam({ name: 'labelId', description: 'Label UUID' })
-  @ApiResponse({
-    status: 200,
-    description: 'Label events retrieved successfully',
-    type: [GanttLabelEventResponseDto],
-  })
-  async getLabelEvents(
-    @CurrentTenant() tenantId: string,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Param('labelId', ParseUUIDPipe) labelId: string,
-  ): Promise<GanttLabelEventResponseDto[]> {
-    return this.ganttService.getLabelEvents(tenantId, id, labelId);
-  }
-
-  /**
-   * Create a label event
-   */
-  @Post(':id/gantt/labels/:labelId/events')
-  @ApiOperation({
-    summary: 'Create label event',
-    description: 'Create a new label event for the gantt chart',
-  })
-  @ApiParam({ name: 'id', description: 'Project UUID' })
-  @ApiParam({ name: 'labelId', description: 'Label UUID' })
-  @ApiResponse({
-    status: 201,
-    description: 'Label event created successfully',
-    type: GanttLabelEventResponseDto,
-  })
-  async createLabelEvent(
-    @CurrentTenant() tenantId: string,
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() user: JwtPayload,
-    @Body() createDto: CreateGanttLabelEventDto,
-  ): Promise<GanttLabelEventResponseDto> {
-    return this.ganttService.createLabelEvent(tenantId, id, user.id, createDto);
-  }
-
-  /**
    * Update a label event
    */
   @Patch(':id/gantt/labels/:labelId/events/:eventId')
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Update label event',
     description: 'Update an existing label event in the gantt chart',
@@ -762,19 +716,16 @@ export class ProjectController {
   @ApiParam({ name: 'id', description: 'Project UUID' })
   @ApiParam({ name: 'labelId', description: 'Label UUID' })
   @ApiParam({ name: 'eventId', description: 'Event UUID' })
-  @ApiResponse({
-    status: 200,
-    description: 'Label event updated successfully',
-    type: GanttLabelEventResponseDto,
-  })
+  @ApiResponse({ status: 204, description: 'Label event updated successfully' })
   async updateLabelEvent(
     @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
     @Param('id', ParseUUIDPipe) id: string,
     @Param('labelId', ParseUUIDPipe) labelId: string,
     @Param('eventId', ParseUUIDPipe) eventId: string,
     @Body() updateDto: UpdateGanttLabelEventDto,
-  ): Promise<GanttLabelEventResponseDto> {
-    return this.ganttService.updateLabelEvent(tenantId, id, labelId, eventId, updateDto);
+  ): Promise<void> {
+    return this.ganttService.updateLabelEvent(tenantId, id, labelId, eventId, user.id, updateDto);
   }
 
   /**
@@ -792,10 +743,11 @@ export class ProjectController {
   @ApiResponse({ status: 204, description: 'Label event deleted successfully' })
   async deleteLabelEvent(
     @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
     @Param('id', ParseUUIDPipe) id: string,
     @Param('labelId', ParseUUIDPipe) labelId: string,
     @Param('eventId', ParseUUIDPipe) eventId: string,
   ): Promise<void> {
-    return this.ganttService.deleteLabelEvent(tenantId, id, labelId, eventId);
+    return this.ganttService.deleteLabelEvent(tenantId, id, labelId, eventId, user.id);
   }
 }
