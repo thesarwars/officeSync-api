@@ -603,7 +603,7 @@ export class TaskController {
     }
     // Get the task to retrieve its projectId
     const task = await this.service.findOne(tenantId, taskId);
-    return this.ganttService.updateTaskDuration(tenantId, task.project?.id || '', taskId, dto);
+    return this.ganttService.updateTaskDuration(tenantId, task.project?.id || null, taskId, dto);
   }
 
   /**

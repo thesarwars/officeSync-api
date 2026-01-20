@@ -146,11 +146,11 @@ export class GanttService {
 
   /**
    * Update task duration directly in tasks table
-   * Validates that task belongs to the specified project and tenant
+   * Validates that task belongs to the specified project (if provided) and tenant
    */
   async updateTaskDuration(
     tenantId: string,
-    projectId: string,
+    projectId: string | null,
     taskId: string,
     dto: UpdateGanttTaskDurationDto,
   ): Promise<GanttTaskResponseDto> {
@@ -161,22 +161,26 @@ export class GanttService {
       throw new BadRequestException('At least one of startTime or endTime must be provided');
     }
 
-    // Verify task exists, belongs to project, and belongs to tenant
+    // Build WHERE conditions based on whether projectId is provided
+    const whereConditions = [eq(tasks.id, taskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)];
+
+    // If projectId is provided, verify task belongs to that project
+    if (projectId) {
+      whereConditions.push(eq(tasks.projectId, projectId));
+    }
+
+    // Verify task exists and belongs to tenant (and project if specified)
     const [task] = await this.db
       .select()
       .from(tasks)
-      .where(
-        and(
-          eq(tasks.id, taskId),
-          eq(tasks.tenantId, tenantId),
-          eq(tasks.projectId, projectId),
-          isNull(tasks.deletedAt),
-        ),
-      )
+      .where(and(...whereConditions))
       .limit(1);
 
     if (!task) {
-      throw new NotFoundException('Task not found or does not belong to this project');
+      const errorMsg = projectId
+        ? 'Task not found or does not belong to this project'
+        : 'Task not found';
+      throw new NotFoundException(errorMsg);
     }
 
     // Build update object - only update fields that are provided
