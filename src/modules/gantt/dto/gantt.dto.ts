@@ -39,6 +39,29 @@ export class GanttLabelDto {
 }
 
 /**
+ * Nested DTO for project reference in gantt
+ */
+export class GanttProjectDto {
+  @ApiProperty({ description: 'Project UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Project name' })
+  name: string;
+
+  @ApiProperty({ description: 'Project status name' })
+  status: string;
+
+  @ApiProperty({ description: 'Project status color' })
+  color: string;
+
+  @ApiPropertyOptional({ description: 'Project start date', example: '2026-01-15' })
+  startDate?: string | null;
+
+  @ApiPropertyOptional({ description: 'Project end date', example: '2026-01-20' })
+  endDate?: string | null;
+}
+
+/**
  * DTO for updating task duration in gantt chart
  */
 export class UpdateGanttTaskDurationDto {
@@ -168,8 +191,8 @@ export class GanttLabelResponseDto {
  * DTO for complete gantt chart data
  */
 export class GanttChartResponseDto {
-  @ApiProperty({ example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11' })
-  projectId: string;
+  @ApiProperty({ type: GanttProjectDto, description: 'Project information' })
+  project: GanttProjectDto;
 
   @ApiProperty({ type: [GanttTaskResponseDto], description: 'All tasks with their timeline and status data' })
   tasks: GanttTaskResponseDto[];

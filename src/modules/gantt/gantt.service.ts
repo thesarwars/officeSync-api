@@ -4,7 +4,7 @@ import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { tasks } from '../task/schema/task.schema';
 import { projects } from '../project/schema/project.schema';
-import { taskStatuses, projectLabels } from '../settings/schema/settings.schema';
+import { taskStatuses, projectStatuses, projectLabels } from '../settings/schema/settings.schema';
 import { projectLabelToggles, taskLabelToggles } from '../settings/schema/toggles.schema';
 import { taskLabels } from '../settings/schema/settings.schema';
 import { users } from '../user/schema/user.schema';
@@ -16,6 +16,7 @@ import {
   GanttLabelEventResponseDto,
   GanttChartResponseDto,
   GanttLabelResponseDto,
+  GanttProjectDto,
   LabelEventDto,
 } from './dto/gantt.dto';
 
@@ -40,14 +41,22 @@ export class GanttService {
   async getGanttData(tenantId: string, projectId: string): Promise<GanttChartResponseDto> {
     this.logger.log(`Getting gantt data for project: ${projectId}`);
 
-    // Verify project exists and belongs to tenant
-    const [project] = await this.db
-      .select()
+    // Fetch project with status details
+    const [projectData] = await this.db
+      .select({
+        projectId: projects.id,
+        projectName: projects.name,
+        statusName: projectStatuses.name,
+        statusColor: projectStatuses.color,
+        startDate: projects.startDate,
+        endDate: projects.endDate,
+      })
       .from(projects)
+      .leftJoin(projectStatuses, and(eq(projects.statusId, projectStatuses.id), isNull(projectStatuses.deletedAt)))
       .where(and(eq(projects.id, projectId), eq(projects.tenantId, tenantId), isNull(projects.deletedAt)))
       .limit(1);
 
-    if (!project) {
+    if (!projectData) {
       throw new NotFoundException('Project not found');
     }
 
@@ -106,7 +115,14 @@ export class GanttService {
     }
 
     return {
-      projectId,
+      project: {
+        id: projectData.projectId,
+        name: projectData.projectName,
+        status: projectData.statusName || 'No Status',
+        color: projectData.statusColor || '#808080',
+        startDate: projectData.startDate,
+        endDate: projectData.endDate,
+      },
       tasks: tasksData
         .filter((task) => task.startDate) // Only include tasks with start date
         .map((task) => {
@@ -363,11 +379,7 @@ export class GanttService {
       .from(taskLabelToggles)
       .innerJoin(taskLabels, eq(taskLabelToggles.labelId, taskLabels.id))
       .where(
-        and(
-          eq(taskLabelToggles.taskId, taskId),
-          isNull(taskLabelToggles.deletedAt),
-          isNull(taskLabels.deletedAt),
-        ),
+        and(eq(taskLabelToggles.taskId, taskId), isNull(taskLabelToggles.deletedAt), isNull(taskLabels.deletedAt)),
       );
 
     // Group events by label
@@ -403,8 +415,49 @@ export class GanttService {
       });
     }
 
+    // Fetch project details if task has a project
+    let projectInfo: GanttProjectDto | null = null;
+    if (task.projectId) {
+      const [projectData] = await this.db
+        .select({
+          projectId: projects.id,
+          projectName: projects.name,
+          statusName: projectStatuses.name,
+          statusColor: projectStatuses.color,
+          startDate: projects.startDate,
+          endDate: projects.endDate,
+        })
+        .from(projects)
+        .leftJoin(projectStatuses, and(eq(projects.statusId, projectStatuses.id), isNull(projectStatuses.deletedAt)))
+        .where(and(eq(projects.id, task.projectId), eq(projects.tenantId, tenantId), isNull(projects.deletedAt)))
+        .limit(1);
+
+      if (projectData) {
+        projectInfo = {
+          id: projectData.projectId,
+          name: projectData.projectName,
+          status: projectData.statusName || 'No Status',
+          color: projectData.statusColor || '#808080',
+          startDate: projectData.startDate,
+          endDate: projectData.endDate,
+        };
+      }
+    }
+
+    // If task has no project or project not found, create a default project info
+    if (!projectInfo) {
+      projectInfo = {
+        id: '',
+        name: 'No Project',
+        status: 'No Status',
+        color: '#808080',
+        startDate: null,
+        endDate: null,
+      };
+    }
+
     return {
-      projectId: task.projectId || '', // May be null for standalone tasks
+      project: projectInfo,
       tasks: tasksList,
       labels: Array.from(labelsMap.values()),
     };
