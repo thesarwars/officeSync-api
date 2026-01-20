@@ -11,12 +11,20 @@ import {
   HttpCode,
   HttpStatus,
   ParseUUIDPipe,
+  BadRequestException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { TaskService } from './task.service';
 import { CreateTaskDto, UpdateTaskDto, TaskResponseDto, LinkMessageDto, TaskEmailResponseDto } from './dto/task.dto';
 import { TaskLabelToggleResponseDto } from './dto/label-toggle.dto';
 import { TaskLabelToggleService } from './services/task-label-toggle.service';
+import { GanttService } from '../gantt/gantt.service';
+import {
+  GanttChartResponseDto,
+  GanttTaskResponseDto,
+  UpdateGanttTaskDurationDto,
+  UpdateGanttLabelEventDto,
+} from '../gantt/dto/gantt.dto';
 import { CurrentTenant, CurrentUser, type JwtPayload } from '../../common/decorators';
 import { ContentService } from '../content/content.service';
 import {
@@ -46,6 +54,7 @@ export class TaskController {
     private readonly contentService: ContentService,
     private readonly activityService: ActivityService,
     private readonly labelToggleService: TaskLabelToggleService,
+    private readonly ganttService: GanttService,
   ) {}
 
   /**
@@ -535,5 +544,121 @@ export class TaskController {
   })
   async getFiles(@Param('id', ParseUUIDPipe) id: string): Promise<ContentFileResponseDto[]> {
     return this.contentService.getFiles('task', id);
+  }
+
+  // ============================================================
+  // Gantt Chart
+  // ============================================================
+
+  /**
+   * Get gantt chart data for a task
+   */
+  @Get(':id/gantt')
+  @ApiOperation({
+    summary: 'Get task gantt chart data',
+    description: 'Retrieve gantt chart data for a single task including its own timeline and label toggle history',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Gantt data retrieved successfully',
+    type: GanttChartResponseDto,
+  })
+  @ApiResponse({ status: 404, description: 'Task not found' })
+  async getGanttData(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<GanttChartResponseDto> {
+    return this.ganttService.getTaskGanttData(tenantId, id);
+  }
+
+  /**
+   * Update task duration in gantt chart
+   */
+  @Patch(':id/gantt/tasks/:taskId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Update task duration',
+    description: 'Update task start and/or end date directly in tasks table',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID (parent - must match taskId)' })
+  @ApiParam({ name: 'taskId', description: 'Task UUID to update' })
+  @ApiResponse({
+    status: 200,
+    description: 'Task duration updated successfully',
+    type: GanttTaskResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Invalid input or task mismatch' })
+  @ApiResponse({ status: 404, description: 'Task not found' })
+  async updateTaskDuration(
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('taskId', ParseUUIDPipe) taskId: string,
+    @Body() dto: UpdateGanttTaskDurationDto,
+  ): Promise<GanttTaskResponseDto> {
+    // Ensure the parent id matches the taskId for task gantt
+    if (id !== taskId) {
+      throw new BadRequestException('Task ID mismatch');
+    }
+    // Get the task to retrieve its projectId
+    const task = await this.service.findOne(tenantId, taskId);
+    return this.ganttService.updateTaskDuration(tenantId, task.project?.id || '', taskId, dto);
+  }
+
+  /**
+   * Update label event in gantt chart
+   */
+  @Patch(':id/gantt/labels/:labelId/events/:eventId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Update label event',
+    description: 'Update label event active from/to dates directly in task_label_toggles table',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiParam({ name: 'labelId', description: 'Label UUID' })
+  @ApiParam({ name: 'eventId', description: 'Event UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Label event updated successfully',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid input' })
+  @ApiResponse({ status: 404, description: 'Task or event not found' })
+  async updateLabelEvent(
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('labelId', ParseUUIDPipe) labelId: string,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Body() dto: UpdateGanttLabelEventDto,
+  ): Promise<void> {
+    return this.ganttService.updateTaskLabelEvent(tenantId, id, labelId, eventId, user.id, dto);
+  }
+
+  /**
+   * Delete label event from gantt chart
+   */
+  @Delete(':id/gantt/labels/:labelId/events/:eventId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Delete label event',
+    description: 'Soft delete a label event from task_label_toggles table',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiParam({ name: 'labelId', description: 'Label UUID' })
+  @ApiParam({ name: 'eventId', description: 'Event UUID' })
+  @ApiResponse({
+    status: 204,
+    description: 'Label event deleted successfully',
+  })
+  @ApiResponse({ status: 404, description: 'Task or event not found' })
+  async deleteLabelEvent(
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('labelId', ParseUUIDPipe) labelId: string,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+  ): Promise<void> {
+    return this.ganttService.deleteTaskLabelEvent(tenantId, id, labelId, eventId, user.id);
   }
 }

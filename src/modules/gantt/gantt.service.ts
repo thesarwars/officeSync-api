@@ -5,7 +5,8 @@ import type { Database } from '../../core/db';
 import { tasks } from '../task/schema/task.schema';
 import { projects } from '../project/schema/project.schema';
 import { taskStatuses, projectLabels } from '../settings/schema/settings.schema';
-import { projectLabelToggles } from '../settings/schema/toggles.schema';
+import { projectLabelToggles, taskLabelToggles } from '../settings/schema/toggles.schema';
+import { taskLabels } from '../settings/schema/settings.schema';
 import { users } from '../user/schema/user.schema';
 import {
   UpdateGanttTaskDurationDto,
@@ -310,5 +311,204 @@ export class GanttService {
 
     // Soft delete the toggle record
     await this.db.update(projectLabelToggles).set(updateData).where(eq(projectLabelToggles.id, eventId));
+  }
+
+  // ============================================================
+  // Task Gantt Methods
+  // ============================================================
+
+  /**
+   * Get gantt chart data for a single task
+   * Returns the task itself and its label toggle history
+   */
+  async getTaskGanttData(tenantId: string, taskId: string): Promise<GanttChartResponseDto> {
+    this.logger.log(`Getting gantt data for task: ${taskId}`);
+
+    // Verify task exists and belongs to tenant
+    const [task] = await this.db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, taskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)))
+      .limit(1);
+
+    if (!task) {
+      throw new NotFoundException('Task not found');
+    }
+
+    // Get task details with status
+    const [taskData] = await this.db
+      .select({
+        taskId: tasks.id,
+        name: tasks.name,
+        statusName: taskStatuses.name,
+        statusColor: taskStatuses.color,
+        startDate: tasks.startDate,
+        endDate: tasks.endDate,
+      })
+      .from(tasks)
+      .leftJoin(taskStatuses, and(eq(tasks.statusId, taskStatuses.id), isNull(taskStatuses.deletedAt)))
+      .where(eq(tasks.id, taskId));
+
+    // Get all label toggle events for this task
+    const labelEventsData = await this.db
+      .select({
+        eventId: taskLabelToggles.id,
+        labelId: taskLabelToggles.labelId,
+        labelName: taskLabels.name,
+        labelColor: taskLabels.color,
+        labelIcon: taskLabels.icon,
+        activeFrom: taskLabelToggles.activeFrom,
+        activeTo: taskLabelToggles.activeTo,
+      })
+      .from(taskLabelToggles)
+      .innerJoin(taskLabels, eq(taskLabelToggles.labelId, taskLabels.id))
+      .where(
+        and(
+          eq(taskLabelToggles.taskId, taskId),
+          isNull(taskLabelToggles.deletedAt),
+          isNull(taskLabels.deletedAt),
+        ),
+      );
+
+    // Group events by label
+    const labelsMap = new Map<string, GanttLabelResponseDto>();
+    for (const event of labelEventsData) {
+      if (!labelsMap.has(event.labelId)) {
+        labelsMap.set(event.labelId, {
+          labelId: event.labelId,
+          name: event.labelName,
+          color: event.labelColor,
+          icon: event.labelIcon,
+          events: [],
+        });
+      }
+      labelsMap.get(event.labelId)!.events.push({
+        eventId: event.eventId,
+        activeFrom: event.activeFrom,
+        activeTo: event.activeTo || new Date(),
+      });
+    }
+
+    // Build response with single task
+    const tasksList: GanttTaskResponseDto[] = [];
+    if (taskData.startDate) {
+      const endDate = taskData.endDate || new Date().toISOString().split('T')[0];
+      tasksList.push({
+        taskId: taskData.taskId,
+        name: taskData.name,
+        status: taskData.statusName || 'No Status',
+        color: taskData.statusColor || '#808080',
+        startTime: new Date(`${taskData.startDate}T00:00:00Z`),
+        endTime: new Date(`${endDate}T23:59:59Z`),
+      });
+    }
+
+    return {
+      projectId: task.projectId || '', // May be null for standalone tasks
+      tasks: tasksList,
+      labels: Array.from(labelsMap.values()),
+    };
+  }
+
+  /**
+   * Update task label event directly in task_label_toggles table
+   */
+  async updateTaskLabelEvent(
+    tenantId: string,
+    taskId: string,
+    labelId: string,
+    eventId: string,
+    userId: string,
+    dto: UpdateGanttLabelEventDto,
+  ): Promise<void> {
+    this.logger.log(`Updating label event ${eventId} for task: ${taskId}`);
+
+    // Validate that at least one field is provided
+    if (!dto.activeFrom && !dto.activeTo) {
+      throw new BadRequestException('At least one of activeFrom or activeTo must be provided');
+    }
+
+    // Verify the toggle record exists
+    const [existing] = await this.db
+      .select()
+      .from(taskLabelToggles)
+      .where(
+        and(
+          eq(taskLabelToggles.id, eventId),
+          eq(taskLabelToggles.taskId, taskId),
+          eq(taskLabelToggles.labelId, labelId),
+          isNull(taskLabelToggles.deletedAt),
+        ),
+      )
+      .limit(1);
+
+    if (!existing) {
+      throw new NotFoundException('Label event not found');
+    }
+
+    // Build update object
+    const updateData: any = {
+      updatedAt: new Date(),
+    };
+
+    if (dto.activeFrom) {
+      updateData.activeFrom = new Date(dto.activeFrom);
+    }
+
+    if (dto.activeTo) {
+      updateData.activeTo = new Date(dto.activeTo);
+      updateData.isActive = false;
+      updateData.deactivatedBy = userId;
+    }
+
+    // Update the toggle record
+    await this.db.update(taskLabelToggles).set(updateData).where(eq(taskLabelToggles.id, eventId));
+  }
+
+  /**
+   * Delete task label event from task_label_toggles
+   */
+  async deleteTaskLabelEvent(
+    tenantId: string,
+    taskId: string,
+    labelId: string,
+    eventId: string,
+    userId: string,
+  ): Promise<void> {
+    this.logger.log(`Deleting label event ${eventId} for task: ${taskId}`);
+
+    // Verify the toggle record exists
+    const [existing] = await this.db
+      .select()
+      .from(taskLabelToggles)
+      .where(
+        and(
+          eq(taskLabelToggles.id, eventId),
+          eq(taskLabelToggles.taskId, taskId),
+          eq(taskLabelToggles.labelId, labelId),
+          isNull(taskLabelToggles.deletedAt),
+        ),
+      )
+      .limit(1);
+
+    if (!existing) {
+      throw new NotFoundException('Label event not found');
+    }
+
+    // Build update object for soft delete
+    const updateData: any = {
+      deletedAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    // If the label is currently active, deactivate it
+    if (existing.isActive) {
+      updateData.isActive = false;
+      updateData.activeTo = new Date();
+      updateData.deactivatedBy = userId;
+    }
+
+    // Soft delete the toggle record
+    await this.db.update(taskLabelToggles).set(updateData).where(eq(taskLabelToggles.id, eventId));
   }
 }

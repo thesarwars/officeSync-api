@@ -9,6 +9,7 @@ import { FileModule } from '../file/file.module';
 import { ContentService } from '../content/content.service';
 import { SettingsService } from '../settings/settings.service';
 import { ActivityModule } from '../activity/activity.module';
+import { GanttService } from '../gantt/gantt.service';
 
 /**
  * Task Module
@@ -18,7 +19,7 @@ import { ActivityModule } from '../activity/activity.module';
 @Module({
   imports: [DatabaseModule, ProjectModule, EmailModule, FileModule, ActivityModule],
   controllers: [TaskController],
-  providers: [TaskService, TaskLabelToggleService, ContentService, SettingsService],
+  providers: [TaskService, TaskLabelToggleService, ContentService, SettingsService, GanttService],
   exports: [TaskService],
 })
 export class TaskModule {}
