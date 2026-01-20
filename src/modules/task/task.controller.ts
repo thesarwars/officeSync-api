@@ -15,6 +15,8 @@ import {
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { TaskService } from './task.service';
 import { CreateTaskDto, UpdateTaskDto, TaskResponseDto, LinkMessageDto, TaskEmailResponseDto } from './dto/task.dto';
+import { TaskLabelToggleResponseDto } from './dto/label-toggle.dto';
+import { TaskLabelToggleService } from './services/task-label-toggle.service';
 import { CurrentTenant, CurrentUser, type JwtPayload } from '../../common/decorators';
 import { ContentService } from '../content/content.service';
 import {
@@ -43,6 +45,7 @@ export class TaskController {
     private readonly service: TaskService,
     private readonly contentService: ContentService,
     private readonly activityService: ActivityService,
+    private readonly labelToggleService: TaskLabelToggleService,
   ) {}
 
   /**
@@ -186,6 +189,57 @@ export class TaskController {
   @ApiResponse({ status: 404, description: 'Task not found' })
   async remove(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
     return this.service.remove(tenantId, id);
+  }
+
+  // ============================================================
+  // Labels
+  // ============================================================
+
+  /**
+   * Get all active labels for a task
+   */
+  @Get(':id/labels')
+  @ApiOperation({
+    summary: 'Get active labels',
+    description: 'Retrieve all currently active labels for a task with full details',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Active labels retrieved successfully',
+    type: [TaskLabelToggleResponseDto],
+  })
+  @ApiResponse({ status: 404, description: 'Task not found' })
+  async getActiveLabels(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<TaskLabelToggleResponseDto[]> {
+    return this.labelToggleService.getActiveLabels(tenantId, id);
+  }
+
+  /**
+   * Toggle a label on/off for a task
+   */
+  @Post(':taskId/labels/:labelId/toggle')
+  @ApiOperation({
+    summary: 'Toggle label',
+    description: 'Toggle a label on or off for a task. If active, deactivates it; if inactive, activates it.',
+  })
+  @ApiParam({ name: 'taskId', description: 'Task UUID' })
+  @ApiParam({ name: 'labelId', description: 'Label UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Label toggled successfully',
+    type: TaskLabelToggleResponseDto,
+  })
+  @ApiResponse({ status: 404, description: 'Task or label not found' })
+  async toggleLabel(
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('taskId', ParseUUIDPipe) taskId: string,
+    @Param('labelId', ParseUUIDPipe) labelId: string,
+  ): Promise<TaskLabelToggleResponseDto> {
+    return this.labelToggleService.toggleLabel(tenantId, taskId, labelId, user.id);
   }
 
   // ============================================================

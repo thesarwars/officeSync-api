@@ -1,8 +1,7 @@
-import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, Logger } from '@nestjs/common';
 import { eq, and, isNull, inArray, desc, asc, sql } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
-import { Logger } from 'nestjs-pino';
 import { projects, projectEmails, Project, ProjectEmail } from './schema/project.schema';
 import { projectStatuses } from '../settings/schema/settings.schema';
 import {
@@ -23,6 +22,7 @@ import { users } from '../user/schema/user.schema';
 import { teams } from '../team/schema/team.schema';
 import { EmailService } from '../email/email.service';
 import { FileService } from '../file/file.service';
+import { ProjectLabelToggleService } from './services/project-label-toggle.service';
 
 interface PaginationParams {
   page?: number;
@@ -37,11 +37,13 @@ interface PaginationParams {
  */
 @Injectable()
 export class ProjectService {
+  private readonly logger = new Logger(ProjectService.name);
+
   constructor(
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
-    private readonly logger: Logger,
     private readonly emailService: EmailService,
     private readonly fileService: FileService,
+    private readonly labelToggleService: ProjectLabelToggleService,
   ) {}
 
   /**
@@ -115,6 +117,12 @@ export class ProjectService {
         createDto.fileIds.map((fileId) => this.fileService.linkFile(fileId, tenantId, 'project', project.id)),
       );
       this.logger.log(`Linked ${createDto.fileIds.length} file(s) to project: ${project.id}`);
+    }
+
+    // Activate labels if provided
+    if (createDto.labelIds && createDto.labelIds.length > 0) {
+      await this.labelToggleService.activateLabels(tenantId, project.id, createDto.labelIds, userId);
+      this.logger.log(`Activated ${createDto.labelIds.length} label(s) for project: ${project.id}`);
     }
 
     this.logger.log(`Project created successfully: ${project.id} with identifier: ${identifier}`);

@@ -21,6 +21,8 @@ import {
   LinkEmailDto,
   ProjectEmailResponseDto,
 } from './dto/project.dto';
+import { ProjectLabelToggleResponseDto } from './dto/label-toggle.dto';
+import { ProjectLabelToggleService } from './services/project-label-toggle.service';
 import { CurrentTenant, CurrentUser, type JwtPayload } from '../../common/decorators';
 import { ContentService } from '../content/content.service';
 import {
@@ -63,6 +65,7 @@ export class ProjectController {
     private readonly ganttService: GanttService,
     private readonly timelineService: TimelineService,
     private readonly activityService: ActivityService,
+    private readonly labelToggleService: ProjectLabelToggleService,
   ) {}
 
   /**
@@ -185,6 +188,57 @@ export class ProjectController {
   @ApiResponse({ status: 404, description: 'Project not found' })
   async remove(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
     return this.service.remove(tenantId, id);
+  }
+
+  // ============================================================
+  // Labels
+  // ============================================================
+
+  /**
+   * Get all active labels for a project
+   */
+  @Get(':id/labels')
+  @ApiOperation({
+    summary: 'Get active labels',
+    description: 'Retrieve all currently active labels for a project with full details',
+  })
+  @ApiParam({ name: 'id', description: 'Project UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Active labels retrieved successfully',
+    type: [ProjectLabelToggleResponseDto],
+  })
+  @ApiResponse({ status: 404, description: 'Project not found' })
+  async getActiveLabels(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ProjectLabelToggleResponseDto[]> {
+    return this.labelToggleService.getActiveLabels(tenantId, id);
+  }
+
+  /**
+   * Toggle a label on/off for a project
+   */
+  @Post(':projectId/labels/:labelId/toggle')
+  @ApiOperation({
+    summary: 'Toggle label',
+    description: 'Toggle a label on or off for a project. If active, deactivates it; if inactive, activates it.',
+  })
+  @ApiParam({ name: 'projectId', description: 'Project UUID' })
+  @ApiParam({ name: 'labelId', description: 'Label UUID' })
+  @ApiResponse({
+    status: 200,
+    description: 'Label toggled successfully',
+    type: ProjectLabelToggleResponseDto,
+  })
+  @ApiResponse({ status: 404, description: 'Project or label not found' })
+  async toggleLabel(
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Param('labelId', ParseUUIDPipe) labelId: string,
+  ): Promise<ProjectLabelToggleResponseDto> {
+    return this.labelToggleService.toggleLabel(tenantId, projectId, labelId, user.id);
   }
 
   // ============================================================

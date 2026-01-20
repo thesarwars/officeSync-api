@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ProjectController } from './project.controller';
 import { ProjectService } from './project.service';
+import { ProjectLabelToggleService } from './services/project-label-toggle.service';
 import { TimelineService } from './timeline.service';
 import { TimelineLoggerService } from './timeline-logger.service';
 import { DatabaseModule } from '../../core/db';
@@ -18,7 +19,15 @@ import { ActivityModule } from '../activity/activity.module';
 @Module({
   imports: [DatabaseModule, EmailModule, FileModule, ActivityModule],
   controllers: [ProjectController],
-  providers: [ProjectService, TimelineService, TimelineLoggerService, ContentService, GanttService, SettingsService],
+  providers: [
+    ProjectService,
+    ProjectLabelToggleService,
+    TimelineService,
+    TimelineLoggerService,
+    ContentService,
+    GanttService,
+    SettingsService,
+  ],
   exports: [ProjectService, TimelineLoggerService],
 })
 export class ProjectModule {}

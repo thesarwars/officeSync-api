@@ -102,6 +102,12 @@ export class CreateProjectDto {
   @IsArray()
   @IsUUID('4', { each: true })
   fileIds?: string[];
+
+  @ApiPropertyOptional({ description: 'Array of label UUIDs to activate on the project', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  labelIds?: string[];
 }
 
 /**

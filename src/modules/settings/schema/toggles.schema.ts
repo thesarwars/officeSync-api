@@ -8,6 +8,7 @@ import { users } from '../../user/schema/user.schema';
 /**
  * Project label toggles table
  * Tracks on/off state of labels for individual projects
+ * Multiple records per label allowed to maintain full activation/deactivation history
  */
 export const projectLabelToggles = pgTable('project_label_toggles', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -17,11 +18,13 @@ export const projectLabelToggles = pgTable('project_label_toggles', {
   labelId: uuid('label_id')
     .notNull()
     .references(() => projectLabels.id, { onDelete: 'cascade' }),
-  isActive: boolean('is_active').notNull().default(false), // Whether label is currently toggled on
-  toggledAt: timestamp('toggled_at', { withTimezone: true }).notNull().defaultNow(), // When status last changed
-  toggledBy: uuid('toggled_by')
+  isActive: boolean('is_active').notNull().default(false), // Whether label is currently active
+  activeFrom: timestamp('active_from', { withTimezone: true }).notNull().defaultNow(), // When label was activated
+  activeTo: timestamp('active_to', { withTimezone: true }), // When label was deactivated (null if currently active)
+  activatedBy: uuid('activated_by')
     .notNull()
-    .references(() => users.id), // User who changed it
+    .references(() => users.id), // User who activated it
+  deactivatedBy: uuid('deactivated_by').references(() => users.id), // User who deactivated it (null if currently active)
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
@@ -42,15 +45,22 @@ export const projectLabelTogglesRelations = relations(projectLabelToggles, ({ on
     fields: [projectLabelToggles.labelId],
     references: [projectLabels.id],
   }),
-  toggledByUser: one(users, {
-    fields: [projectLabelToggles.toggledBy],
+  activatedByUser: one(users, {
+    fields: [projectLabelToggles.activatedBy],
     references: [users.id],
+    relationName: 'activatedBy',
+  }),
+  deactivatedByUser: one(users, {
+    fields: [projectLabelToggles.deactivatedBy],
+    references: [users.id],
+    relationName: 'deactivatedBy',
   }),
 }));
 
 /**
  * Task label toggles table
  * Tracks on/off state of labels for individual tasks
+ * Multiple records per label allowed to maintain full activation/deactivation history
  */
 export const taskLabelToggles = pgTable('task_label_toggles', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -60,11 +70,13 @@ export const taskLabelToggles = pgTable('task_label_toggles', {
   labelId: uuid('label_id')
     .notNull()
     .references(() => taskLabels.id, { onDelete: 'cascade' }),
-  isActive: boolean('is_active').notNull().default(false), // Whether label is currently toggled on
-  toggledAt: timestamp('toggled_at', { withTimezone: true }).notNull().defaultNow(), // When status last changed
-  toggledBy: uuid('toggled_by')
+  isActive: boolean('is_active').notNull().default(false), // Whether label is currently active
+  activeFrom: timestamp('active_from', { withTimezone: true }).notNull().defaultNow(), // When label was activated
+  activeTo: timestamp('active_to', { withTimezone: true }), // When label was deactivated (null if currently active)
+  activatedBy: uuid('activated_by')
     .notNull()
-    .references(() => users.id), // User who changed it
+    .references(() => users.id), // User who activated it
+  deactivatedBy: uuid('deactivated_by').references(() => users.id), // User who deactivated it (null if currently active)
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
@@ -85,9 +97,15 @@ export const taskLabelTogglesRelations = relations(taskLabelToggles, ({ one }) =
     fields: [taskLabelToggles.labelId],
     references: [taskLabels.id],
   }),
-  toggledByUser: one(users, {
-    fields: [taskLabelToggles.toggledBy],
+  activatedByUser: one(users, {
+    fields: [taskLabelToggles.activatedBy],
     references: [users.id],
+    relationName: 'activatedBy',
+  }),
+  deactivatedByUser: one(users, {
+    fields: [taskLabelToggles.deactivatedBy],
+    references: [users.id],
+    relationName: 'deactivatedBy',
   }),
 }));
 

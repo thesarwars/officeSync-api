@@ -1,13 +1,13 @@
-import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, forwardRef } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, forwardRef, Logger } from '@nestjs/common';
 import { eq, and, isNull, or, inArray, desc, asc, sql } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
-import { Logger } from 'nestjs-pino';
 import { tasks, taskEmails, taskSequences, Task, TaskEmail } from './schema/task.schema';
 import { taskStatuses } from '../settings/schema/settings.schema';
 import { ProjectService } from '../project/project.service';
 import { EmailService } from '../email/email.service';
 import { FileService } from '../file/file.service';
+import { TaskLabelToggleService } from './services/task-label-toggle.service';
 import {
   TaskPriority,
   CreateTaskDto,
@@ -41,12 +41,14 @@ interface PaginationParams {
  */
 @Injectable()
 export class TaskService {
+  private readonly logger = new Logger(TaskService.name);
+
   constructor(
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
-    private readonly logger: Logger,
     private readonly projectService: ProjectService,
     private readonly emailService: EmailService,
     private readonly fileService: FileService,
+    private readonly labelToggleService: TaskLabelToggleService,
     @Inject(forwardRef(() => TimelineLoggerService))
     private readonly timelineLogger: TimelineLoggerService,
   ) {}
@@ -134,6 +136,12 @@ export class TaskService {
       await Promise.all(
         createDto.fileIds.map((fileId) => this.fileService.linkFile(fileId, tenantId, 'task', task.id)),
       );
+    }
+
+    // Activate labels if provided
+    if (createDto.labelIds && createDto.labelIds.length > 0) {
+      await this.labelToggleService.activateLabels(tenantId, task.id, createDto.labelIds, userId);
+      this.logger.log(`Activated ${createDto.labelIds.length} label(s) for task: ${task.id}`);
     }
 
     // Log to project timeline if task is linked to a project

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TaskController } from './task.controller';
 import { TaskService } from './task.service';
+import { TaskLabelToggleService } from './services/task-label-toggle.service';
 import { DatabaseModule } from '../../core/db';
 import { ProjectModule } from '../project/project.module';
 import { EmailModule } from '../email/email.module';
@@ -17,7 +18,7 @@ import { ActivityModule } from '../activity/activity.module';
 @Module({
   imports: [DatabaseModule, ProjectModule, EmailModule, FileModule, ActivityModule],
   controllers: [TaskController],
-  providers: [TaskService, ContentService, SettingsService],
+  providers: [TaskService, TaskLabelToggleService, ContentService, SettingsService],
   exports: [TaskService],
 })
 export class TaskModule {}
