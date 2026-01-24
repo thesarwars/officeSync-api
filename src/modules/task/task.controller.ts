@@ -88,6 +88,7 @@ export class TaskController {
     description: 'Retrieve all tasks for the current tenant, optionally filtered by project and paginated',
   })
   @ApiQuery({ name: 'projectId', required: false, description: 'Filter tasks by project UUID' })
+  @ApiQuery({ name: 'search', required: false, type: String, description: 'Search tasks by name or task identifier' })
   @ApiQuery({ name: 'statusId', required: false, type: String, description: 'Filter tasks by status UUID' })
   @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (1-based)' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of items per page (max: 100)' })
@@ -107,13 +108,14 @@ export class TaskController {
   async findAll(
     @CurrentTenant() tenantId: string,
     @Query('projectId') projectId?: string,
+    @Query('search') search?: string,
     @Query('statusId') statusId?: string,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('sortBy') sortBy?: string,
     @Query('sortOrder') sortOrder?: 'asc' | 'desc',
   ): Promise<TaskResponseDto[]> {
-    return this.service.findAll(tenantId, projectId, { statusId, page, limit, sortBy, sortOrder });
+    return this.service.findAll(tenantId, projectId, { search, statusId, page, limit, sortBy, sortOrder });
   }
 
   /**

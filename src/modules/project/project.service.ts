@@ -1,5 +1,5 @@
 import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, Logger } from '@nestjs/common';
-import { eq, and, isNull, inArray, desc, asc, sql } from 'drizzle-orm';
+import { eq, and, isNull, inArray, desc, asc, sql, or, ilike } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { projects, projectEmails, Project, ProjectEmail } from './schema/project.schema';
@@ -28,6 +28,7 @@ import { FileService } from '../file/file.service';
 import { ProjectLabelToggleService } from './services/project-label-toggle.service';
 
 interface QueryParams {
+  search?: string;
   statusId?: string;
   page?: number;
   limit?: number;
@@ -142,12 +143,21 @@ export class ProjectService {
 
     // Build where conditions
     const conditions = [eq(projects.tenantId, tenantId), isNull(projects.deletedAt)];
-    
+
+    // Add search filter if provided (searches name and identifier)
+    if (queryParams?.search) {
+      const searchTerm = `%${queryParams.search}%`;
+      const searchCondition = or(ilike(projects.name, searchTerm), ilike(projects.identifier, searchTerm));
+      if (searchCondition) {
+        conditions.push(searchCondition);
+      }
+    }
+
     // Add status filter if provided
     if (queryParams?.statusId) {
       conditions.push(eq(projects.statusId, queryParams.statusId));
     }
-    
+
     const whereConditions = and(...conditions);
 
     // If pagination parameters are provided, return paginated response

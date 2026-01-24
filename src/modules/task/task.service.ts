@@ -7,7 +7,7 @@ import {
   forwardRef,
   Logger,
 } from '@nestjs/common';
-import { eq, and, isNull, or, inArray, desc, asc, sql } from 'drizzle-orm';
+import { eq, and, isNull, or, inArray, desc, asc, sql, ilike } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { tasks, taskEmails, taskSequences, Task, TaskEmail } from './schema/task.schema';
@@ -36,6 +36,7 @@ import { projects } from '../project/schema/project.schema';
 import { TimelineLoggerService } from '../project/timeline-logger.service';
 
 interface QueryParams {
+  search?: string;
   statusId?: string;
   page?: number;
   limit?: number;
@@ -240,6 +241,15 @@ export class TaskService {
 
     if (projectId) {
       conditions.push(eq(tasks.projectId, projectId));
+    }
+
+    // Add search filter if provided (searches name and taskIdentifier)
+    if (queryParams?.search) {
+      const searchTerm = `%${queryParams.search}%`;
+      const searchCondition = or(ilike(tasks.name, searchTerm), ilike(tasks.taskIdentifier, searchTerm));
+      if (searchCondition) {
+        conditions.push(searchCondition);
+      }
     }
 
     // Add status filter if provided

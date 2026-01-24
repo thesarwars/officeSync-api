@@ -99,6 +99,7 @@ export class ProjectController {
     summary: 'Get all projects',
     description: 'Retrieve all projects for the current tenant. Optionally paginated using query parameters.',
   })
+  @ApiQuery({ name: 'search', required: false, type: String, description: 'Search projects by name or identifier' })
   @ApiQuery({ name: 'statusId', required: false, type: String, description: 'Filter projects by status UUID' })
   @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (1-based)' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of items per page (max: 100)' })
@@ -116,13 +117,14 @@ export class ProjectController {
   })
   async findAll(
     @CurrentTenant() tenantId: string,
+    @Query('search') search?: string,
     @Query('statusId') statusId?: string,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('sortBy') sortBy?: string,
     @Query('sortOrder') sortOrder?: 'asc' | 'desc',
   ): Promise<ProjectResponseDto[]> {
-    return this.service.findAll(tenantId, { statusId, page, limit, sortBy, sortOrder });
+    return this.service.findAll(tenantId, { search, statusId, page, limit, sortBy, sortOrder });
   }
 
   /**
