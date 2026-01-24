@@ -27,7 +27,8 @@ import { EmailService } from '../email/email.service';
 import { FileService } from '../file/file.service';
 import { ProjectLabelToggleService } from './services/project-label-toggle.service';
 
-interface PaginationParams {
+interface QueryParams {
+  statusId?: string;
   page?: number;
   limit?: number;
   sortBy?: string;
@@ -136,18 +137,26 @@ export class ProjectService {
    * Find all projects for a tenant (non-deleted)
    * Optionally paginated - if pagination params provided, returns paginated response
    */
-  async findAll(tenantId: string, paginationParams?: PaginationParams): Promise<ProjectResponseDto[]> {
+  async findAll(tenantId: string, queryParams?: QueryParams): Promise<ProjectResponseDto[]> {
     this.logger.log(`Finding all projects for tenant: ${tenantId}`);
 
-    const whereConditions = and(eq(projects.tenantId, tenantId), isNull(projects.deletedAt));
+    // Build where conditions
+    const conditions = [eq(projects.tenantId, tenantId), isNull(projects.deletedAt)];
+    
+    // Add status filter if provided
+    if (queryParams?.statusId) {
+      conditions.push(eq(projects.statusId, queryParams.statusId));
+    }
+    
+    const whereConditions = and(...conditions);
 
     // If pagination parameters are provided, return paginated response
-    if (paginationParams && (paginationParams.page !== undefined || paginationParams.limit !== undefined)) {
-      const page = paginationParams.page || 1;
-      const limit = paginationParams.limit || 10;
+    if (queryParams && (queryParams.page !== undefined || queryParams.limit !== undefined)) {
+      const page = queryParams.page || 1;
+      const limit = queryParams.limit || 10;
       const offset = (page - 1) * limit;
-      const sortBy = paginationParams.sortBy || 'createdAt';
-      const sortOrder = paginationParams.sortOrder || 'desc';
+      const sortBy = queryParams.sortBy || 'createdAt';
+      const sortOrder = queryParams.sortOrder || 'desc';
 
       // Get total count
       // const [{ count }] = await this.db

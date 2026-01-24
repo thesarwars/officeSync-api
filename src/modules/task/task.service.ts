@@ -1,4 +1,12 @@
-import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, forwardRef, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Inject,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+  forwardRef,
+  Logger,
+} from '@nestjs/common';
 import { eq, and, isNull, or, inArray, desc, asc, sql } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
@@ -27,7 +35,8 @@ import { teams } from '../team/schema/team.schema';
 import { projects } from '../project/schema/project.schema';
 import { TimelineLoggerService } from '../project/timeline-logger.service';
 
-interface PaginationParams {
+interface QueryParams {
+  statusId?: string;
   page?: number;
   limit?: number;
   sortBy?: string;
@@ -224,7 +233,7 @@ export class TaskService {
    * Can be filtered by projectId
    * Optionally paginated - if pagination params provided, returns paginated response
    */
-  async findAll(tenantId: string, projectId?: string, paginationParams?: PaginationParams): Promise<TaskResponseDto[]> {
+  async findAll(tenantId: string, projectId?: string, queryParams?: QueryParams): Promise<TaskResponseDto[]> {
     this.logger.log(`Finding all tasks for tenant: ${tenantId}`);
 
     const conditions = [eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)];
@@ -233,15 +242,20 @@ export class TaskService {
       conditions.push(eq(tasks.projectId, projectId));
     }
 
+    // Add status filter if provided
+    if (queryParams?.statusId) {
+      conditions.push(eq(tasks.statusId, queryParams.statusId));
+    }
+
     const whereConditions = and(...conditions);
 
     // If pagination parameters are provided, return paginated response
-    if (paginationParams && (paginationParams.page !== undefined || paginationParams.limit !== undefined)) {
-      const page = paginationParams.page || 1;
-      const limit = paginationParams.limit || 10;
+    if (queryParams && (queryParams.page !== undefined || queryParams.limit !== undefined)) {
+      const page = queryParams.page || 1;
+      const limit = queryParams.limit || 10;
       const offset = (page - 1) * limit;
-      const sortBy = paginationParams.sortBy || 'createdAt';
-      const sortOrder = paginationParams.sortOrder || 'desc';
+      const sortBy = queryParams.sortBy || 'createdAt';
+      const sortOrder = queryParams.sortOrder || 'desc';
 
       // Get total count
       // const [{ count }] = await this.db
