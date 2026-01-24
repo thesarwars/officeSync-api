@@ -232,6 +232,9 @@ export class TaskResponseDto {
 
   @ApiProperty({ description: 'Last updated date' })
   updatedAt: Date | string | null;
+
+  @ApiProperty({ description: 'Number of sub-tasks under this task' })
+  subTaskCount: number;
 }
 
 /**

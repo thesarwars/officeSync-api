@@ -20,7 +20,7 @@ import {
   ProjectEmailConversationDto,
   ProjectEmailUserDto,
 } from './dto/project.dto';
-import { taskSequences } from '../task/schema/task.schema';
+import { taskSequences, tasks } from '../task/schema/task.schema';
 import { users } from '../user/schema/user.schema';
 import { teams } from '../team/schema/team.schema';
 import { EmailService } from '../email/email.service';
@@ -599,6 +599,13 @@ export class ProjectService {
       );
     const activeLabelIds = activeLabelData.map((item) => item.labelId);
 
+    // Fetch task count for this project
+    const [taskCountResult] = await this.db
+      .select({ count: sql<number>`cast(count(*) as integer)` })
+      .from(tasks)
+      .where(and(eq(tasks.projectId, project.id), isNull(tasks.deletedAt)));
+    const taskCount = taskCountResult?.count || 0;
+
     // Fetch latest project update
     let latestUpdate: ProjectUpdateResponseDto | null = null;
     const [latestUpdateData] = await this.db
@@ -669,6 +676,7 @@ export class ProjectService {
       updatedAt: project.updatedAt,
       activeLabelIds,
       latestUpdate,
+      taskCount,
     };
   }
 

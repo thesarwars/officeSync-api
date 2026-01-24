@@ -596,6 +596,13 @@ export class TaskService {
       throw new NotFoundException('Task creator not found');
     }
 
+    // Fetch sub-task count (tasks where parentTaskId equals this task's id)
+    const [subTaskCountResult] = await this.db
+      .select({ count: sql<number>`cast(count(*) as integer)` })
+      .from(tasks)
+      .where(and(eq(tasks.parentTaskId, task.id), isNull(tasks.deletedAt)));
+    const subTaskCount = subTaskCountResult?.count || 0;
+
     return {
       id: task.id,
       taskIdentifier: task.taskIdentifier,
@@ -614,6 +621,7 @@ export class TaskService {
       createdBy: creatorData,
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
+      subTaskCount,
     };
   }
 

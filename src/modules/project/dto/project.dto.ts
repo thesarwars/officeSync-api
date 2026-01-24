@@ -230,6 +230,9 @@ export class ProjectResponseDto {
 
   @ApiPropertyOptional({ description: 'Latest project update', type: () => ProjectUpdateResponseDto })
   latestUpdate?: ProjectUpdateResponseDto | null;
+
+  @ApiProperty({ description: 'Number of tasks in this project' })
+  taskCount: number;
 }
 
 /**
