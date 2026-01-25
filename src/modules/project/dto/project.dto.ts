@@ -171,6 +171,26 @@ export class ProjectStatusDto {
 }
 
 /**
+ * Nested DTO for active label in project response
+ */
+export class ProjectActiveLabelDto {
+  @ApiProperty({ description: 'Label UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Label name' })
+  name: string;
+
+  @ApiPropertyOptional({ description: 'Label icon' })
+  icon?: string | null;
+
+  @ApiProperty({ description: 'Label color' })
+  color: string;
+
+  @ApiProperty({ description: 'When the label was activated on this project' })
+  activeFrom: Date | string;
+}
+
+/**
  * Response DTO for project data with related objects
  */
 export class ProjectResponseDto {
@@ -225,8 +245,8 @@ export class ProjectResponseDto {
   @ApiProperty({ description: 'Last updated date' })
   updatedAt?: Date | string | null;
 
-  @ApiProperty({ description: 'Array of currently active label IDs', type: [String] })
-  activeLabelIds: string[];
+  @ApiProperty({ description: 'Array of currently active labels', type: [ProjectActiveLabelDto] })
+  activeLabels: ProjectActiveLabelDto[];
 
   @ApiPropertyOptional({ description: 'Latest project update', type: () => ProjectUpdateResponseDto })
   latestUpdate?: ProjectUpdateResponseDto | null;

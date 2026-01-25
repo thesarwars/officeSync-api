@@ -179,6 +179,26 @@ export class TaskProjectDto {
 }
 
 /**
+ * Nested DTO for active label in task response
+ */
+export class TaskActiveLabelDto {
+  @ApiProperty({ description: 'Label UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Label name' })
+  name: string;
+
+  @ApiPropertyOptional({ description: 'Label icon' })
+  icon?: string | null;
+
+  @ApiProperty({ description: 'Label color' })
+  color: string;
+
+  @ApiProperty({ description: 'When the label was activated on this task' })
+  activeFrom: Date | string;
+}
+
+/**
  * Response DTO for task data with related objects
  */
 export class TaskResponseDto {
@@ -232,6 +252,9 @@ export class TaskResponseDto {
 
   @ApiProperty({ description: 'Last updated date' })
   updatedAt: Date | string | null;
+
+  @ApiProperty({ description: 'Array of currently active labels', type: [TaskActiveLabelDto] })
+  activeLabels: TaskActiveLabelDto[];
 
   @ApiProperty({ description: 'Number of sub-tasks under this task' })
   subTaskCount: number;

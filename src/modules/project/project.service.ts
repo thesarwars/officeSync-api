@@ -3,7 +3,7 @@ import { eq, and, isNull, inArray, desc, asc, sql, or, ilike } from 'drizzle-orm
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { projects, projectEmails, Project, ProjectEmail } from './schema/project.schema';
-import { projectStatuses, projectUpdateTypes } from '../settings/schema/settings.schema';
+import { projectStatuses, projectUpdateTypes, projectLabels } from '../settings/schema/settings.schema';
 import { projectLabelToggles } from '../settings/schema/toggles.schema';
 import { projectUpdates } from '../content/schema/content.schema';
 import { ProjectUpdateResponseDto } from '../content/dto/content.dto';
@@ -16,6 +16,7 @@ import {
   ProjectUserDto,
   ProjectTeamDto,
   ProjectStatusDto,
+  ProjectActiveLabelDto,
   ProjectEmailResponseDto,
   ProjectEmailConversationDto,
   ProjectEmailUserDto,
@@ -605,18 +606,26 @@ export class ProjectService {
       throw new NotFoundException('Project creator not found');
     }
 
-    // Fetch active label IDs
+    // Fetch active labels with full details
     const activeLabelData = await this.db
-      .select({ labelId: projectLabelToggles.labelId })
+      .select({
+        id: projectLabels.id,
+        name: projectLabels.name,
+        icon: projectLabels.icon,
+        color: projectLabels.color,
+        activeFrom: projectLabelToggles.activeFrom,
+      })
       .from(projectLabelToggles)
+      .innerJoin(projectLabels, eq(projectLabelToggles.labelId, projectLabels.id))
       .where(
         and(
           eq(projectLabelToggles.projectId, project.id),
           eq(projectLabelToggles.isActive, true),
           isNull(projectLabelToggles.deletedAt),
+          isNull(projectLabels.deletedAt),
         ),
       );
-    const activeLabelIds = activeLabelData.map((item) => item.labelId);
+    const activeLabels: ProjectActiveLabelDto[] = activeLabelData;
 
     // Fetch task count for this project
     const [taskCountResult] = await this.db
@@ -693,7 +702,7 @@ export class ProjectService {
       createdBy: creatorData,
       createdAt: project.createdAt,
       updatedAt: project.updatedAt,
-      activeLabelIds,
+      activeLabels,
       latestUpdate,
       taskCount,
     };

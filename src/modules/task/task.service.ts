@@ -29,10 +29,13 @@ import {
   TaskTeamDto,
   TaskStatusDto,
   TaskProjectDto,
+  TaskActiveLabelDto,
 } from './dto/task.dto';
 import { users } from '../user/schema/user.schema';
 import { teams } from '../team/schema/team.schema';
 import { projects } from '../project/schema/project.schema';
+import { taskLabels } from '../settings/schema/settings.schema';
+import { taskLabelToggles } from '../settings/schema/toggles.schema';
 import { TimelineLoggerService } from '../project/timeline-logger.service';
 
 interface QueryParams {
@@ -620,6 +623,27 @@ export class TaskService {
       throw new NotFoundException('Task creator not found');
     }
 
+    // Fetch active labels with full details
+    const activeLabelData = await this.db
+      .select({
+        id: taskLabels.id,
+        name: taskLabels.name,
+        icon: taskLabels.icon,
+        color: taskLabels.color,
+        activeFrom: taskLabelToggles.activeFrom,
+      })
+      .from(taskLabelToggles)
+      .innerJoin(taskLabels, eq(taskLabelToggles.labelId, taskLabels.id))
+      .where(
+        and(
+          eq(taskLabelToggles.taskId, task.id),
+          eq(taskLabelToggles.isActive, true),
+          isNull(taskLabelToggles.deletedAt),
+          isNull(taskLabels.deletedAt),
+        ),
+      );
+    const activeLabels: TaskActiveLabelDto[] = activeLabelData;
+
     // Fetch sub-task count (tasks where parentTaskId equals this task's id)
     const [subTaskCountResult] = await this.db
       .select({ count: sql<number>`cast(count(*) as integer)` })
@@ -645,6 +669,7 @@ export class TaskService {
       createdBy: creatorData,
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
+      activeLabels,
       subTaskCount,
     };
   }
