@@ -31,6 +31,7 @@ import { ProjectLabelToggleService } from './services/project-label-toggle.servi
 interface QueryParams {
   search?: string;
   statusId?: string;
+  priority?: string;
   page?: number;
   limit?: number;
   sortBy?: string;
@@ -157,6 +158,11 @@ export class ProjectService {
     // Add status filter if provided
     if (queryParams?.statusId) {
       conditions.push(eq(projects.statusId, queryParams.statusId));
+    }
+
+    // Add priority filter if provided
+    if (queryParams?.priority) {
+      conditions.push(eq(projects.priority, queryParams.priority as ProjectPriority));
     }
 
     const whereConditions = and(...conditions);

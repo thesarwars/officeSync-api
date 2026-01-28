@@ -101,6 +101,12 @@ export class ProjectController {
   })
   @ApiQuery({ name: 'search', required: false, type: String, description: 'Search projects by name or identifier' })
   @ApiQuery({ name: 'statusId', required: false, type: String, description: 'Filter projects by status UUID' })
+  @ApiQuery({
+    name: 'priority',
+    required: false,
+    enum: ['low', 'medium', 'high'],
+    description: 'Filter projects by priority',
+  })
   @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (1-based)' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of items per page (max: 100)' })
   @ApiQuery({
@@ -119,12 +125,13 @@ export class ProjectController {
     @CurrentTenant() tenantId: string,
     @Query('search') search?: string,
     @Query('statusId') statusId?: string,
+    @Query('priority') priority?: string,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('sortBy') sortBy?: string,
     @Query('sortOrder') sortOrder?: 'asc' | 'desc',
   ): Promise<ProjectResponseDto[]> {
-    return this.service.findAll(tenantId, { search, statusId, page, limit, sortBy, sortOrder });
+    return this.service.findAll(tenantId, { search, statusId, priority, page, limit, sortBy, sortOrder });
   }
 
   /**

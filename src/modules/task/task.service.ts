@@ -41,6 +41,7 @@ import { TimelineLoggerService } from '../project/timeline-logger.service';
 interface QueryParams {
   search?: string;
   statusId?: string;
+  priority?: string;
   page?: number;
   limit?: number;
   sortBy?: string;
@@ -258,6 +259,11 @@ export class TaskService {
     // Add status filter if provided
     if (queryParams?.statusId) {
       conditions.push(eq(tasks.statusId, queryParams.statusId));
+    }
+
+    // Add priority filter if provided
+    if (queryParams?.priority) {
+      conditions.push(eq(tasks.priority, queryParams.priority as TaskPriority));
     }
 
     const whereConditions = and(...conditions);
