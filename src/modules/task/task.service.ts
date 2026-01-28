@@ -358,7 +358,7 @@ export class TaskService {
   /**
    * Update a task
    */
-  async update(tenantId: string, taskId: string, updateDto: UpdateTaskDto): Promise<TaskResponseDto> {
+  async update(tenantId: string, taskId: string, updateDto: UpdateTaskDto, userId: string): Promise<TaskResponseDto> {
     this.logger.log(`Updating task: ${taskId} for tenant: ${tenantId}`);
 
     // Verify task exists
@@ -374,8 +374,8 @@ export class TaskService {
       }
     }
 
-    // Extract fileIds before updating task
-    const { fileIds, ...taskUpdateData } = updateDto;
+    // Extract fileIds and labelIds before updating task
+    const { fileIds, labelIds, ...taskUpdateData } = updateDto;
 
     const [updatedTask] = await this.db
       .update(tasks)
@@ -393,6 +393,11 @@ export class TaskService {
     // Link files if provided
     if (fileIds && fileIds.length > 0) {
       await Promise.all(fileIds.map((fileId) => this.fileService.linkFile(fileId, tenantId, 'task', taskId)));
+    }
+
+    // Sync labels if provided
+    if (labelIds !== undefined) {
+      await this.syncLabels(tenantId, taskId, labelIds, userId);
     }
 
     this.logger.log(`Task updated successfully: ${taskId}`);
@@ -528,6 +533,62 @@ export class TaskService {
       .where(eq(taskEmails.id, messageLink.id));
 
     this.logger.log(`Message unlinked successfully from task: ${taskId}`);
+  }
+
+  /**
+   * Sync labels for a task (used during task update)
+   * Deactivates labels not in the new list and activates new labels
+   */
+  private async syncLabels(tenantId: string, taskId: string, labelIds: string[], userId: string): Promise<void> {
+    this.logger.log(`Syncing labels for task: ${taskId}`);
+
+    // Get currently active labels
+    const activeLabels = await this.db
+      .select({ labelId: taskLabelToggles.labelId })
+      .from(taskLabelToggles)
+      .where(
+        and(
+          eq(taskLabelToggles.taskId, taskId),
+          eq(taskLabelToggles.isActive, true),
+          isNull(taskLabelToggles.deletedAt),
+        ),
+      );
+
+    const currentLabelIds = activeLabels.map((l) => l.labelId);
+    const newLabelIds = labelIds || [];
+
+    // Determine which labels to deactivate (in current but not in new)
+    const labelsToDeactivate = currentLabelIds.filter((id) => !newLabelIds.includes(id));
+
+    // Determine which labels to activate (in new but not in current)
+    const labelsToActivate = newLabelIds.filter((id) => !currentLabelIds.includes(id));
+
+    // Deactivate labels that are no longer needed
+    if (labelsToDeactivate.length > 0) {
+      await this.db
+        .update(taskLabelToggles)
+        .set({
+          isActive: false,
+          activeTo: new Date(),
+          deactivatedBy: userId,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(taskLabelToggles.taskId, taskId),
+            inArray(taskLabelToggles.labelId, labelsToDeactivate),
+            eq(taskLabelToggles.isActive, true),
+            isNull(taskLabelToggles.deletedAt),
+          ),
+        );
+      this.logger.log(`Deactivated ${labelsToDeactivate.length} label(s) for task: ${taskId}`);
+    }
+
+    // Activate new labels
+    if (labelsToActivate.length > 0) {
+      await this.labelToggleService.activateLabels(tenantId, taskId, labelsToActivate, userId);
+      this.logger.log(`Activated ${labelsToActivate.length} label(s) for task: ${taskId}`);
+    }
   }
 
   /**

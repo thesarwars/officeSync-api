@@ -264,7 +264,12 @@ export class ProjectService {
   /**
    * Update a project
    */
-  async update(tenantId: string, projectId: string, updateDto: UpdateProjectDto): Promise<ProjectResponseDto> {
+  async update(
+    tenantId: string,
+    projectId: string,
+    updateDto: UpdateProjectDto,
+    userId: string,
+  ): Promise<ProjectResponseDto> {
     this.logger.log(`Updating project: ${projectId} for tenant: ${tenantId}`);
 
     // Verify project exists
@@ -289,8 +294,8 @@ export class ProjectService {
       }
     }
 
-    // Destructure fileIds from updateDto to handle separately
-    const { fileIds, ...projectUpdateData } = updateDto;
+    // Destructure fileIds and labelIds from updateDto to handle separately
+    const { fileIds, labelIds, ...projectUpdateData } = updateDto;
 
     const [updatedProject] = await this.db
       .update(projects)
@@ -309,6 +314,11 @@ export class ProjectService {
     if (fileIds && fileIds.length > 0) {
       await Promise.all(fileIds.map((fileId) => this.fileService.linkFile(fileId, tenantId, 'project', projectId)));
       this.logger.log(`Linked ${fileIds.length} file(s) to project: ${projectId}`);
+    }
+
+    // Sync labels if provided
+    if (labelIds !== undefined) {
+      await this.syncLabels(tenantId, projectId, labelIds, userId);
     }
 
     this.logger.log(`Project updated successfully: ${projectId}`);
@@ -333,6 +343,62 @@ export class ProjectService {
       .where(eq(projects.id, projectId));
 
     this.logger.log(`Project soft deleted successfully: ${projectId}`);
+  }
+
+  /**
+   * Sync labels for a project (used during project update)
+   * Deactivates labels not in the new list and activates new labels
+   */
+  private async syncLabels(tenantId: string, projectId: string, labelIds: string[], userId: string): Promise<void> {
+    this.logger.log(`Syncing labels for project: ${projectId}`);
+
+    // Get currently active labels
+    const activeLabels = await this.db
+      .select({ labelId: projectLabelToggles.labelId })
+      .from(projectLabelToggles)
+      .where(
+        and(
+          eq(projectLabelToggles.projectId, projectId),
+          eq(projectLabelToggles.isActive, true),
+          isNull(projectLabelToggles.deletedAt),
+        ),
+      );
+
+    const currentLabelIds = activeLabels.map((l) => l.labelId);
+    const newLabelIds = labelIds || [];
+
+    // Determine which labels to deactivate (in current but not in new)
+    const labelsToDeactivate = currentLabelIds.filter((id) => !newLabelIds.includes(id));
+
+    // Determine which labels to activate (in new but not in current)
+    const labelsToActivate = newLabelIds.filter((id) => !currentLabelIds.includes(id));
+
+    // Deactivate labels that are no longer needed
+    if (labelsToDeactivate.length > 0) {
+      await this.db
+        .update(projectLabelToggles)
+        .set({
+          isActive: false,
+          activeTo: new Date(),
+          deactivatedBy: userId,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(projectLabelToggles.projectId, projectId),
+            inArray(projectLabelToggles.labelId, labelsToDeactivate),
+            eq(projectLabelToggles.isActive, true),
+            isNull(projectLabelToggles.deletedAt),
+          ),
+        );
+      this.logger.log(`Deactivated ${labelsToDeactivate.length} label(s) for project: ${projectId}`);
+    }
+
+    // Activate new labels
+    if (labelsToActivate.length > 0) {
+      await this.labelToggleService.activateLabels(tenantId, projectId, labelsToActivate, userId);
+      this.logger.log(`Activated ${labelsToActivate.length} label(s) for project: ${projectId}`);
+    }
   }
 
   /**

@@ -176,10 +176,11 @@ export class ProjectController {
   @ApiResponse({ status: 409, description: 'Project identifier already exists' })
   async update(
     @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() updateDto: UpdateProjectDto,
   ): Promise<ProjectResponseDto> {
-    return this.service.update(tenantId, id, updateDto);
+    return this.service.update(tenantId, id, updateDto, user.id);
   }
 
   /**

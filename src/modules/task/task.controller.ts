@@ -185,10 +185,11 @@ export class TaskController {
   @ApiResponse({ status: 404, description: 'Task not found' })
   async update(
     @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() updateDto: UpdateTaskDto,
   ): Promise<TaskResponseDto> {
-    return this.service.update(tenantId, id, updateDto);
+    return this.service.update(tenantId, id, updateDto, user.id);
   }
 
   /**
