@@ -61,7 +61,7 @@ export class ReminderService {
         tenantId,
         userId,
         type: ReminderType.GENERAL,
-        triggerAt: new Date(dto.reminderAt),
+        triggerAt: new Date(dto.triggerAt),
         body: dto.body,
         note: dto.note,
         status: ReminderStatus.SCHEDULED,
@@ -104,9 +104,22 @@ export class ReminderService {
   /**
    * Get all reminders for user
    */
-  async getReminders(userId: string, tenantId: string): Promise<ReminderDto[]> {
+  async getReminders(
+    userId: string,
+    tenantId: string,
+    filters?: { status?: string; type?: string },
+  ): Promise<ReminderDto[]> {
+    const conditions = [eq(reminders.userId, userId), eq(reminders.tenantId, tenantId), isNull(reminders.deletedAt)];
+
+    if (filters?.status) {
+      conditions.push(eq(reminders.status, filters.status as any));
+    }
+    if (filters?.type) {
+      conditions.push(eq(reminders.type, filters.type as any));
+    }
+
     const userReminders = await this.db.query.reminders.findMany({
-      where: and(eq(reminders.userId, userId), eq(reminders.tenantId, tenantId), isNull(reminders.deletedAt)),
+      where: and(...conditions),
       orderBy: (reminders, { desc }) => [desc(reminders.triggerAt)],
     });
 
@@ -131,9 +144,56 @@ export class ReminderService {
   }
 
   /**
+   * Get reminder by ID
+   */
+  async getReminderById(reminderId: string, userId: string, tenantId: string): Promise<ReminderDto> {
+    const reminder = await this.db.query.reminders.findFirst({
+      where: and(
+        eq(reminders.id, reminderId),
+        eq(reminders.userId, userId),
+        eq(reminders.tenantId, tenantId),
+        isNull(reminders.deletedAt),
+      ),
+    });
+
+    if (!reminder) {
+      throw new NotFoundException('Reminder not found');
+    }
+
+    return this.mapToDto(reminder);
+  }
+
+  /**
+   * Update reminder
+   */
+  async updateReminder(
+    reminderId: string,
+    userId: string,
+    tenantId: string,
+    updates: { triggerAt?: Date; body?: string; note?: string },
+  ): Promise<ReminderDto> {
+    // Verify reminder exists and belongs to user
+    await this.getReminderById(reminderId, userId, tenantId);
+
+    const [updated] = await this.db
+      .update(reminders)
+      .set({
+        ...updates,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(reminders.id, reminderId), eq(reminders.userId, userId), eq(reminders.tenantId, tenantId)))
+      .returning();
+
+    return this.mapToDto(updated);
+  }
+
+  /**
    * Cancel reminder
    */
-  async cancelReminder(reminderId: string, userId: string): Promise<void> {
+  async cancelReminder(reminderId: string, userId: string, tenantId: string): Promise<void> {
+    // Verify reminder exists and belongs to user
+    await this.getReminderById(reminderId, userId, tenantId);
+
     await this.db
       .update(reminders)
       .set({
@@ -141,7 +201,59 @@ export class ReminderService {
         statusChangedAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(and(eq(reminders.id, reminderId), eq(reminders.userId, userId)));
+      .where(and(eq(reminders.id, reminderId), eq(reminders.userId, userId), eq(reminders.tenantId, tenantId)));
+  }
+
+  /**
+   * Delete reminder (soft delete)
+   */
+  async deleteReminder(reminderId: string, userId: string, tenantId: string): Promise<void> {
+    // Verify reminder exists and belongs to user
+    await this.getReminderById(reminderId, userId, tenantId);
+
+    await this.db
+      .update(reminders)
+      .set({
+        deletedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(reminders.id, reminderId), eq(reminders.userId, userId), eq(reminders.tenantId, tenantId)));
+  }
+
+  /**
+   * Mark reminder as completed
+   */
+  async completeReminder(reminderId: string, userId: string, tenantId: string, note?: string): Promise<void> {
+    // Verify reminder exists and belongs to user
+    await this.getReminderById(reminderId, userId, tenantId);
+
+    await this.db
+      .update(reminders)
+      .set({
+        status: ReminderStatus.COMPLETED,
+        note: note ?? undefined,
+        statusChangedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(reminders.id, reminderId), eq(reminders.userId, userId), eq(reminders.tenantId, tenantId)));
+  }
+
+  /**
+   * Mark reminder as skipped
+   */
+  async skipReminder(reminderId: string, userId: string, tenantId: string, note?: string): Promise<void> {
+    // Verify reminder exists and belongs to user
+    await this.getReminderById(reminderId, userId, tenantId);
+
+    await this.db
+      .update(reminders)
+      .set({
+        status: ReminderStatus.SKIPPED,
+        note: note ?? undefined,
+        statusChangedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(reminders.id, reminderId), eq(reminders.userId, userId), eq(reminders.tenantId, tenantId)));
   }
 
   /**

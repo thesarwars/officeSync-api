@@ -72,11 +72,11 @@ export class CreateFollowUpReminderDto {
  */
 export class CreateGeneralReminderDto {
   @ApiProperty({
-    description: 'Reminder datetime (ISO 8601)',
+    description: 'Reminder trigger datetime (ISO 8601)',
     example: '2025-12-15T10:00:00Z',
   })
   @IsDateString()
-  reminderAt: string;
+  triggerAt: string;
 
   @ApiProperty({
     description: 'Reminder body/description',
@@ -157,6 +157,66 @@ export class SetFollowUpOnEmailDto {
   reminderAfter: string;
 
   @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+/**
+ * Update reminder DTO
+ */
+export class UpdateReminderDto {
+  @ApiPropertyOptional({
+    description: 'Updated trigger datetime (ISO 8601)',
+    example: '2025-12-15T10:00:00Z',
+  })
+  @IsOptional()
+  @IsDateString()
+  triggerAt?: string;
+
+  @ApiPropertyOptional({
+    description: 'Updated body/description',
+  })
+  @IsOptional()
+  @IsString()
+  body?: string;
+
+  @ApiPropertyOptional({
+    description: 'Updated notes',
+  })
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+/**
+ * Get reminders query params
+ */
+export class GetRemindersQueryDto {
+  @ApiPropertyOptional({
+    description: 'Filter by status',
+    enum: ReminderStatus,
+  })
+  @IsOptional()
+  @IsEnum(ReminderStatus)
+  status?: ReminderStatus;
+
+  @ApiPropertyOptional({
+    description: 'Filter by type',
+    enum: ReminderType,
+  })
+  @IsOptional()
+  @IsEnum(ReminderType)
+  type?: ReminderType;
+}
+
+/**
+ * Status transition DTO (for complete/skip actions)
+ */
+export class ReminderStatusActionDto {
+  @ApiPropertyOptional({
+    description: 'Optional note to add when changing status',
+  })
   @IsOptional()
   @IsString()
   note?: string;
