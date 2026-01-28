@@ -29,6 +29,8 @@ import { SettingsModule } from './modules/settings/settings.module';
 import { ReminderModule } from './modules/reminder/reminder.module';
 import { FileModule } from './modules/file/file.module';
 import { SearchModule } from './modules/search/search.module';
+import { WebSocketModule } from './modules/websocket/websocket.module';
+import { NotificationModule } from './modules/notification/notification.module';
 
 @Module({
   imports: [
@@ -97,6 +99,8 @@ import { SearchModule } from './modules/search/search.module';
     ReminderModule,
     FileModule,
     SearchModule,
+    WebSocketModule,
+    NotificationModule,
   ],
   controllers: [AppController],
   providers: [
