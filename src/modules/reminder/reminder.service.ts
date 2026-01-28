@@ -1,4 +1,6 @@
 import { Injectable, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
 import { Logger } from 'nestjs-pino';
 import { Client } from '@microsoft/microsoft-graph-client';
 import { eq, and, isNull, lte } from 'drizzle-orm';
@@ -6,6 +8,7 @@ import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { reminders, users } from '../../schema';
 import { IntegrationService } from '../integration/integration.service';
+import { QUEUE_NAMES } from '../../core/queue/queues';
 import {
   CreateFollowUpReminderDto,
   CreateGeneralReminderDto,
@@ -24,6 +27,7 @@ export class ReminderService {
     @Inject(DRIZZLE_CLIENT) private db: Database,
     private integrationService: IntegrationService,
     private logger: Logger,
+    @InjectQueue(QUEUE_NAMES.REMINDERS) private reminderQueue: Queue,
   ) {}
 
   /**
@@ -48,6 +52,9 @@ export class ReminderService {
       })
       .returning();
 
+    // Schedule reminder job in BullMQ
+    await this.scheduleReminderJob(reminder.id, userId, tenantId, triggerAt);
+
     return this.mapToDto(reminder);
   }
 
@@ -55,18 +62,23 @@ export class ReminderService {
    * Create general reminder
    */
   async createGeneralReminder(userId: string, tenantId: string, dto: CreateGeneralReminderDto): Promise<ReminderDto> {
+    const triggerAt = new Date(dto.triggerAt);
+
     const [reminder] = await this.db
       .insert(reminders)
       .values({
         tenantId,
         userId,
         type: ReminderType.GENERAL,
-        triggerAt: new Date(dto.triggerAt),
+        triggerAt,
         body: dto.body,
         note: dto.note,
         status: ReminderStatus.SCHEDULED,
       })
       .returning();
+
+    // Schedule reminder job in BullMQ
+    await this.scheduleReminderJob(reminder.id, userId, tenantId, triggerAt);
 
     return this.mapToDto(reminder);
   }
@@ -97,6 +109,9 @@ export class ReminderService {
         status: ReminderStatus.SCHEDULED,
       })
       .returning();
+
+    // Schedule reminder job in BullMQ
+    await this.scheduleReminderJob(reminder.id, userId, tenantId, triggerAt);
 
     return this.mapToDto(reminder);
   }
@@ -184,6 +199,12 @@ export class ReminderService {
       .where(and(eq(reminders.id, reminderId), eq(reminders.userId, userId), eq(reminders.tenantId, tenantId)))
       .returning();
 
+    // If triggerAt is updated, reschedule the job
+    if (updates.triggerAt && updated.status === ReminderStatus.SCHEDULED) {
+      await this.cancelReminderJob(reminderId);
+      await this.scheduleReminderJob(reminderId, userId, tenantId, updates.triggerAt);
+    }
+
     return this.mapToDto(updated);
   }
 
@@ -202,6 +223,9 @@ export class ReminderService {
         updatedAt: new Date(),
       })
       .where(and(eq(reminders.id, reminderId), eq(reminders.userId, userId), eq(reminders.tenantId, tenantId)));
+
+    // Cancel the scheduled job
+    await this.cancelReminderJob(reminderId);
   }
 
   /**
@@ -218,6 +242,9 @@ export class ReminderService {
         updatedAt: new Date(),
       })
       .where(and(eq(reminders.id, reminderId), eq(reminders.userId, userId), eq(reminders.tenantId, tenantId)));
+
+    // Cancel the scheduled job
+    await this.cancelReminderJob(reminderId);
   }
 
   /**
@@ -363,6 +390,56 @@ export class ReminderService {
         isNull(reminders.deletedAt),
       ),
     });
+  }
+
+  /**
+   * Schedule reminder job in BullMQ
+   */
+  private async scheduleReminderJob(
+    reminderId: string,
+    userId: string,
+    tenantId: string,
+    triggerAt: Date,
+  ): Promise<void> {
+    const delay = triggerAt.getTime() - Date.now();
+
+    // Only schedule if trigger time is in the future
+    if (delay > 0) {
+      await this.reminderQueue.add(
+        'process-reminder',
+        { reminderId, userId, tenantId },
+        {
+          jobId: reminderId, // Use reminderId as jobId for easy cancellation
+          delay,
+          attempts: 3,
+          backoff: {
+            type: 'exponential',
+            delay: 2000,
+          },
+          removeOnComplete: true,
+          removeOnFail: false,
+        },
+      );
+
+      this.logger.log(`Scheduled reminder job for reminder ${reminderId} to trigger at ${triggerAt.toISOString()}`);
+    } else {
+      this.logger.warn(`Reminder ${reminderId} trigger time is in the past, not scheduling`);
+    }
+  }
+
+  /**
+   * Cancel scheduled reminder job
+   */
+  private async cancelReminderJob(reminderId: string): Promise<void> {
+    try {
+      const job = await this.reminderQueue.getJob(reminderId);
+      if (job) {
+        await job.remove();
+        this.logger.log(`Cancelled reminder job for reminder ${reminderId}`);
+      }
+    } catch (error) {
+      this.logger.warn(`Failed to cancel reminder job ${reminderId}: ${error.message}`);
+    }
   }
 
   /**
