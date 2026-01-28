@@ -410,8 +410,8 @@ export class TaskService {
   async remove(tenantId: string, taskId: string): Promise<void> {
     this.logger.log(`Soft deleting task: ${taskId} for tenant: ${tenantId}`);
 
-    // Verify task exists
-    await this.findOne(tenantId, taskId);
+    // Verify task exists and get its details
+    const task = await this.findOne(tenantId, taskId);
 
     // Check if task has sub-tasks
     const subTasks = await this.findSubTasks(tenantId, taskId);
@@ -426,6 +426,11 @@ export class TaskService {
         updatedAt: new Date(),
       })
       .where(eq(tasks.id, taskId));
+
+    // Also soft delete the corresponding timeline entry if task was linked to a project
+    if (task.project?.id) {
+      await this.timelineLogger.deleteEvent('task', taskId);
+    }
 
     this.logger.log(`Task soft deleted successfully: ${taskId}`);
   }

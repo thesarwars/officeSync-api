@@ -105,22 +105,37 @@ export class TimelineService {
     const taskIds = timelineEvents.filter((e) => e.entityType === 'task').map((e) => e.entityId);
     const actorIds = [...new Set(timelineEvents.map((e) => e.actorId))];
 
-    // Batch fetch all entities in parallel
+    // Batch fetch all entities in parallel (filter out soft-deleted items)
     const [updatesData, commentsData, notesData, filesData, tasksData, actorsData] = await Promise.all([
       updateIds.length > 0
-        ? this.db.select().from(projectUpdates).where(inArray(projectUpdates.id, updateIds))
+        ? this.db
+            .select()
+            .from(projectUpdates)
+            .where(and(inArray(projectUpdates.id, updateIds), isNull(projectUpdates.deletedAt)))
         : ([] as (typeof projectUpdates.$inferSelect)[]),
       commentIds.length > 0
-        ? this.db.select().from(comments).where(inArray(comments.id, commentIds))
+        ? this.db
+            .select()
+            .from(comments)
+            .where(and(inArray(comments.id, commentIds), isNull(comments.deletedAt)))
         : ([] as (typeof comments.$inferSelect)[]),
       noteIds.length > 0
-        ? this.db.select().from(notes).where(inArray(notes.id, noteIds))
+        ? this.db
+            .select()
+            .from(notes)
+            .where(and(inArray(notes.id, noteIds), isNull(notes.deletedAt)))
         : ([] as (typeof notes.$inferSelect)[]),
       fileIds.length > 0
-        ? this.db.select().from(files).where(inArray(files.id, fileIds))
+        ? this.db
+            .select()
+            .from(files)
+            .where(and(inArray(files.id, fileIds), isNull(files.deletedAt)))
         : ([] as (typeof files.$inferSelect)[]),
       taskIds.length > 0
-        ? this.db.select().from(tasks).where(inArray(tasks.id, taskIds))
+        ? this.db
+            .select()
+            .from(tasks)
+            .where(and(inArray(tasks.id, taskIds), isNull(tasks.deletedAt)))
         : ([] as (typeof tasks.$inferSelect)[]),
       this.db
         .select({
@@ -131,7 +146,7 @@ export class TimelineService {
           role: users.role,
         })
         .from(users)
-        .where(inArray(users.id, actorIds)),
+        .where(and(inArray(users.id, actorIds), isNull(users.deletedAt))),
     ]);
 
     // Fetch related data for updates (update types, files) and tasks (statuses)

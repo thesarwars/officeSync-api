@@ -188,6 +188,9 @@ export class ContentService {
     }
 
     await this.db.update(comments).set({ deletedAt: new Date() }).where(eq(comments.id, commentId));
+
+    // Also soft delete the corresponding timeline entry if it exists
+    await this.timelineLogger.deleteEvent('comment', commentId);
   }
 
   // ============================================================
@@ -294,6 +297,9 @@ export class ContentService {
     }
 
     await this.db.update(notes).set({ deletedAt: new Date() }).where(eq(notes.id, noteId));
+
+    // Also soft delete the corresponding timeline entry if it exists
+    await this.timelineLogger.deleteEvent('note', noteId);
   }
 
   // ============================================================
@@ -378,6 +384,9 @@ export class ContentService {
     }
 
     await this.db.update(files).set({ deletedAt: new Date() }).where(eq(files.id, fileId));
+
+    // Also soft delete the corresponding timeline entry if it exists
+    await this.timelineLogger.deleteEvent('file', fileId);
   }
 
   // ============================================================
@@ -518,6 +527,9 @@ export class ContentService {
       .update(files)
       .set({ deletedAt: new Date() })
       .where(and(eq(files.projectUpdateId, updateId), isNull(files.deletedAt)));
+
+    // Also soft delete the corresponding timeline entry if it exists
+    await this.timelineLogger.deleteEvent('project_update', updateId);
   }
 
   // ============================================================
