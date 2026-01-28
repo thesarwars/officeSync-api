@@ -28,6 +28,7 @@ import { CalendarModule } from './modules/calendar/calendar.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { ReminderModule } from './modules/reminder/reminder.module';
 import { FileModule } from './modules/file/file.module';
+import { SearchModule } from './modules/search/search.module';
 
 @Module({
   imports: [
@@ -95,6 +96,7 @@ import { FileModule } from './modules/file/file.module';
     SettingsModule,
     ReminderModule,
     FileModule,
+    SearchModule,
   ],
   controllers: [AppController],
   providers: [
