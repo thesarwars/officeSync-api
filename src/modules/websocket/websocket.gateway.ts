@@ -30,7 +30,7 @@ import { PresenceStatus, PresenceEventDto } from './dto/websocket-event.dto';
     credentials: true,
   },
   transports: ['websocket', 'polling'],
-  path: process.env.WS_PATH || '/socket.io',
+  path: process.env.WS_PATH || '/ws.io',
 })
 export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
@@ -156,10 +156,7 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
    * Handle status update (online, away, busy)
    */
   @SubscribeMessage('presence:update-status')
-  async handleStatusUpdate(
-    @MessageBody() data: { status: PresenceStatus },
-    @ConnectedSocket() client: Socket,
-  ) {
+  async handleStatusUpdate(@MessageBody() data: { status: PresenceStatus }, @ConnectedSocket() client: Socket) {
     const user = client.data.user;
     if (!user) {
       return { error: 'Unauthorized' };
@@ -183,10 +180,7 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
    * Subscribe to project updates
    */
   @SubscribeMessage('project:subscribe')
-  async handleProjectSubscribe(
-    @MessageBody() data: { projectId: string },
-    @ConnectedSocket() client: Socket,
-  ) {
+  async handleProjectSubscribe(@MessageBody() data: { projectId: string }, @ConnectedSocket() client: Socket) {
     const user = client.data.user;
     if (!user) {
       return { error: 'Unauthorized' };
@@ -200,10 +194,7 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
    * Unsubscribe from project updates
    */
   @SubscribeMessage('project:unsubscribe')
-  async handleProjectUnsubscribe(
-    @MessageBody() data: { projectId: string },
-    @ConnectedSocket() client: Socket,
-  ) {
+  async handleProjectUnsubscribe(@MessageBody() data: { projectId: string }, @ConnectedSocket() client: Socket) {
     await this.roomService.leaveProjectRoom(client, data.projectId);
     return { status: 'unsubscribed', projectId: data.projectId };
   }
@@ -212,10 +203,7 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
    * Subscribe to task updates
    */
   @SubscribeMessage('task:subscribe')
-  async handleTaskSubscribe(
-    @MessageBody() data: { taskId: string },
-    @ConnectedSocket() client: Socket,
-  ) {
+  async handleTaskSubscribe(@MessageBody() data: { taskId: string }, @ConnectedSocket() client: Socket) {
     const user = client.data.user;
     if (!user) {
       return { error: 'Unauthorized' };
@@ -229,10 +217,7 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
    * Unsubscribe from task updates
    */
   @SubscribeMessage('task:unsubscribe')
-  async handleTaskUnsubscribe(
-    @MessageBody() data: { taskId: string },
-    @ConnectedSocket() client: Socket,
-  ) {
+  async handleTaskUnsubscribe(@MessageBody() data: { taskId: string }, @ConnectedSocket() client: Socket) {
     await this.roomService.leaveTaskRoom(client, data.taskId);
     return { status: 'unsubscribed', taskId: data.taskId };
   }
@@ -241,10 +226,7 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
    * Subscribe to chat room
    */
   @SubscribeMessage('chat:subscribe')
-  async handleChatSubscribe(
-    @MessageBody() data: { chatId: string },
-    @ConnectedSocket() client: Socket,
-  ) {
+  async handleChatSubscribe(@MessageBody() data: { chatId: string }, @ConnectedSocket() client: Socket) {
     const user = client.data.user;
     if (!user) {
       return { error: 'Unauthorized' };
@@ -258,10 +240,7 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
    * Unsubscribe from chat room
    */
   @SubscribeMessage('chat:unsubscribe')
-  async handleChatUnsubscribe(
-    @MessageBody() data: { chatId: string },
-    @ConnectedSocket() client: Socket,
-  ) {
+  async handleChatUnsubscribe(@MessageBody() data: { chatId: string }, @ConnectedSocket() client: Socket) {
     await this.roomService.leaveChatRoom(client, data.chatId);
     return { status: 'unsubscribed', chatId: data.chatId };
   }
