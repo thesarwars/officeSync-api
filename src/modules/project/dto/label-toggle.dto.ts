@@ -59,7 +59,10 @@ export class ProjectLabelToggleResponseDto {
   @ApiProperty({ description: 'User who activated the label', type: LabelToggleUserDto })
   activatedBy: LabelToggleUserDto;
 
-  @ApiPropertyOptional({ description: 'User who deactivated the label (null if currently active)', type: LabelToggleUserDto })
+  @ApiPropertyOptional({
+    description: 'User who deactivated the label (null if currently active)',
+    type: LabelToggleUserDto,
+  })
   deactivatedBy?: LabelToggleUserDto | null;
 
   @ApiProperty({ description: 'Record creation timestamp' })

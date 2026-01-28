@@ -177,9 +177,7 @@ export class GanttService {
       .limit(1);
 
     if (!task) {
-      const errorMsg = projectId
-        ? 'Task not found or does not belong to this project'
-        : 'Task not found';
+      const errorMsg = projectId ? 'Task not found or does not belong to this project' : 'Task not found';
       throw new NotFoundException(errorMsg);
     }
 

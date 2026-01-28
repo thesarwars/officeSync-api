@@ -8,7 +8,7 @@ import { projectTimelines } from './schema/project-timeline.schema';
 /**
  * Timeline Logger Service
  * Centralized service for logging timeline events to project_timelines table
- * 
+ *
  * Usage:
  * - Call logEvent() after creating any timeline-worthy entity
  * - Call deleteEvent() when soft-deleting source entities

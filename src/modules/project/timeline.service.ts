@@ -305,7 +305,7 @@ export class TimelineService {
         const task = taskMap.get(event.entityId);
         if (task) {
           const status = task.statusId ? taskStatusMap.get(task.statusId) : null;
-          
+
           // Get assignees for this task
           const taskAssignees = (task.assignees || [])
             .map((assigneeId) => assigneeMap.get(assigneeId))

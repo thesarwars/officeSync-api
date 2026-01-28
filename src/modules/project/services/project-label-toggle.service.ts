@@ -52,11 +52,7 @@ export class ProjectLabelToggleService {
       activeToggles.map(async (row) => {
         let deactivatedByUser = null as any;
         if (row.toggle.deactivatedBy) {
-          const [user] = await this.db
-            .select()
-            .from(users)
-            .where(eq(users.id, row.toggle.deactivatedBy))
-            .limit(1);
+          const [user] = await this.db.select().from(users).where(eq(users.id, row.toggle.deactivatedBy)).limit(1);
           deactivatedByUser = user;
         }
         return { ...row, deactivatedByUser };

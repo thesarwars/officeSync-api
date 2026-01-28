@@ -18,7 +18,7 @@ export const timelineEventTypeEnum = pgEnum('timeline_event_type', [
 /**
  * Project Timeline Table
  * Denormalized timeline events for fast querying
- * 
+ *
  * Design decisions:
  * - Stores minimal data needed for timeline display
  * - Entity details fetched on-demand from source tables
@@ -34,22 +34,22 @@ export const projectTimelines = pgTable('project_timelines', {
   projectId: uuid('project_id')
     .notNull()
     .references(() => projects.id, { onDelete: 'cascade' }),
-  
+
   // Event classification
   eventType: timelineEventTypeEnum('event_type').notNull(),
-  
+
   // Reference to source entity
   entityType: text('entity_type').notNull(), // 'project_update', 'comment', 'note', 'file', 'task'
   entityId: uuid('entity_id').notNull(), // ID of the source record
-  
+
   // Actor (creator/author) - denormalized for performance
   actorId: uuid('actor_id')
     .notNull()
     .references(() => users.id),
-  
+
   // Event timestamp (denormalized from source for sorting)
   eventTimestamp: timestamp('event_timestamp', { withTimezone: true }).notNull(),
-  
+
   // Standard timestamps
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })

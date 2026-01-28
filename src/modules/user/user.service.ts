@@ -524,11 +524,7 @@ export class UserService {
       .select()
       .from(tasks)
       .where(
-        and(
-          eq(tasks.tenantId, tenantId),
-          sql`${tasks.assignees} @> ARRAY[${userId}]::uuid[]`,
-          isNull(tasks.deletedAt),
-        ),
+        and(eq(tasks.tenantId, tenantId), sql`${tasks.assignees} @> ARRAY[${userId}]::uuid[]`, isNull(tasks.deletedAt)),
       );
 
     return userTasks;

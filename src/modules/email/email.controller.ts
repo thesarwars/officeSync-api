@@ -241,10 +241,7 @@ export class EmailController {
     status: 204,
     description: 'Emails marked as read successfully',
   })
-  async markMultipleAsRead(
-    @CurrentUser() user: UserPayload,
-    @Body() markDto: MarkMultipleEmailsDto,
-  ): Promise<void> {
+  async markMultipleAsRead(@CurrentUser() user: UserPayload, @Body() markDto: MarkMultipleEmailsDto): Promise<void> {
     return this.service.markMultipleEmailsAsRead(user.id, markDto.messageIds);
   }
 
@@ -261,10 +258,7 @@ export class EmailController {
     status: 204,
     description: 'Emails marked as unread successfully',
   })
-  async markMultipleAsUnread(
-    @CurrentUser() user: UserPayload,
-    @Body() markDto: MarkMultipleEmailsDto,
-  ): Promise<void> {
+  async markMultipleAsUnread(@CurrentUser() user: UserPayload, @Body() markDto: MarkMultipleEmailsDto): Promise<void> {
     return this.service.markMultipleEmailsAsUnread(user.id, markDto.messageIds);
   }
 }
