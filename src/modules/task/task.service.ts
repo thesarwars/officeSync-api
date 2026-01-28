@@ -590,6 +590,78 @@ export class TaskService {
       team = teamData || null;
     }
 
+    // Collect all user IDs (assignees + creator) to fetch counts in batch
+    const allUserIds: string[] = [task.createdBy];
+    if (task.assignees && task.assignees.length > 0) allUserIds.push(...task.assignees);
+
+    // Batch fetch assignment counts for all users
+    let projectCounts = new Map<string, number>();
+    let taskCounts = new Map<string, number>();
+
+    if (allUserIds.length > 0) {
+      const uniqueUserIds = [...new Set(allUserIds)];
+
+      // Count projects per user (assignees or lead)
+      const [projectCountsResult, taskCountsResult] = await Promise.all([
+        this.db
+          .select({
+            userId: sql<string>`unnest(${projects.assignees})`.as('user_id'),
+            count: sql<number>`count(*)::int`,
+          })
+          .from(projects)
+          .where(
+            and(
+              sql`${projects.assignees} && ARRAY[${sql.join(
+                uniqueUserIds.map((id) => sql`${id}::uuid`),
+                sql`, `,
+              )}]`,
+              isNull(projects.deletedAt),
+            ),
+          )
+          .groupBy(sql`unnest(${projects.assignees})`)
+          .then((results) => {
+            // Also count projects where user is lead
+            return this.db
+              .select({
+                userId: projects.leadId,
+                count: sql<number>`count(*)::int`,
+              })
+              .from(projects)
+              .where(and(inArray(projects.leadId, uniqueUserIds), isNull(projects.deletedAt)))
+              .groupBy(projects.leadId)
+              .then((leadCounts) => {
+                // Merge assignee counts and lead counts
+                const countMap = new Map<string, number>();
+                results.forEach((r) => countMap.set(r.userId, (countMap.get(r.userId) || 0) + r.count));
+                leadCounts.forEach((r) => countMap.set(r.userId!, (countMap.get(r.userId!) || 0) + r.count));
+                return countMap;
+              });
+          }),
+
+        // Count tasks per user (assignees)
+        this.db
+          .select({
+            userId: sql<string>`unnest(${tasks.assignees})`.as('user_id'),
+            count: sql<number>`count(*)::int`,
+          })
+          .from(tasks)
+          .where(
+            and(
+              sql`${tasks.assignees} && ARRAY[${sql.join(
+                uniqueUserIds.map((id) => sql`${id}::uuid`),
+                sql`, `,
+              )}]`,
+              isNull(tasks.deletedAt),
+            ),
+          )
+          .groupBy(sql`unnest(${tasks.assignees})`)
+          .then((results) => new Map(results.map((r) => [r.userId, r.count]))),
+      ]);
+
+      projectCounts = projectCountsResult;
+      taskCounts = taskCountsResult;
+    }
+
     // Fetch assignees (all user IDs in the assignees array)
     let assigneesList: TaskUserDto[] = [];
     if (task.assignees && task.assignees.length > 0) {
@@ -603,7 +675,11 @@ export class TaskService {
         })
         .from(users)
         .where(and(inArray(users.id, task.assignees), isNull(users.deletedAt)));
-      assigneesList = assigneesData;
+      assigneesList = assigneesData.map((assignee) => ({
+        ...assignee,
+        assignedProjectsCount: projectCounts.get(assignee.id) || 0,
+        assignedTasksCount: taskCounts.get(assignee.id) || 0,
+      }));
     }
 
     // Fetch creator (createdBy)
@@ -622,6 +698,12 @@ export class TaskService {
     if (!creatorData) {
       throw new NotFoundException('Task creator not found');
     }
+
+    const creator: TaskUserDto = {
+      ...creatorData,
+      assignedProjectsCount: projectCounts.get(creatorData.id) || 0,
+      assignedTasksCount: taskCounts.get(creatorData.id) || 0,
+    };
 
     // Fetch active labels with full details
     const activeLabelData = await this.db
@@ -666,7 +748,7 @@ export class TaskService {
       status,
       team,
       assignees: assigneesList,
-      createdBy: creatorData,
+      createdBy: creator,
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
       activeLabels,
@@ -699,7 +781,74 @@ export class TaskService {
       .from(users)
       .where(and(inArray(users.id, linkedByIds), isNull(users.deletedAt)));
 
-    const linkedByMap = new Map(linkedByUsersData.map((u) => [u.id, u]));
+    // Batch fetch assignment counts for all linkedBy users
+    const [projectCounts, taskCounts] = await Promise.all([
+      // Count projects per user (assignees or lead)
+      this.db
+        .select({
+          userId: sql<string>`unnest(${projects.assignees})`.as('user_id'),
+          count: sql<number>`count(*)::int`,
+        })
+        .from(projects)
+        .where(
+          and(
+            sql`${projects.assignees} && ARRAY[${sql.join(
+              linkedByIds.map((id) => sql`${id}::uuid`),
+              sql`, `,
+            )}]`,
+            isNull(projects.deletedAt),
+          ),
+        )
+        .groupBy(sql`unnest(${projects.assignees})`)
+        .then((results) => {
+          // Also count projects where user is lead
+          return this.db
+            .select({
+              userId: projects.leadId,
+              count: sql<number>`count(*)::int`,
+            })
+            .from(projects)
+            .where(and(inArray(projects.leadId, linkedByIds), isNull(projects.deletedAt)))
+            .groupBy(projects.leadId)
+            .then((leadCounts) => {
+              // Merge assignee counts and lead counts
+              const countMap = new Map<string, number>();
+              results.forEach((r) => countMap.set(r.userId, (countMap.get(r.userId) || 0) + r.count));
+              leadCounts.forEach((r) => countMap.set(r.userId!, (countMap.get(r.userId!) || 0) + r.count));
+              return countMap;
+            });
+        }),
+
+      // Count tasks per user (assignees)
+      this.db
+        .select({
+          userId: sql<string>`unnest(${tasks.assignees})`.as('user_id'),
+          count: sql<number>`count(*)::int`,
+        })
+        .from(tasks)
+        .where(
+          and(
+            sql`${tasks.assignees} && ARRAY[${sql.join(
+              linkedByIds.map((id) => sql`${id}::uuid`),
+              sql`, `,
+            )}]`,
+            isNull(tasks.deletedAt),
+          ),
+        )
+        .groupBy(sql`unnest(${tasks.assignees})`)
+        .then((results) => new Map(results.map((r) => [r.userId, r.count]))),
+    ]);
+
+    const linkedByMap = new Map(
+      linkedByUsersData.map((u) => [
+        u.id,
+        {
+          ...u,
+          assignedProjectsCount: projectCounts.get(u.id) || 0,
+          assignedTasksCount: taskCounts.get(u.id) || 0,
+        } as TaskUserDto,
+      ]),
+    );
 
     // Batch fetch messages from Microsoft Graph
     const messagesMap = await this.emailService.getMessagesByIds(userId, messageIds);

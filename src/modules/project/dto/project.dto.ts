@@ -134,6 +134,12 @@ export class ProjectUserDto {
 
   @ApiProperty({ description: 'User role' })
   role: string;
+
+  @ApiProperty({ description: 'Number of projects assigned to this user' })
+  assignedProjectsCount: number;
+
+  @ApiProperty({ description: 'Number of tasks assigned to this user' })
+  assignedTasksCount: number;
 }
 
 /**
@@ -287,6 +293,12 @@ export class ProjectEmailUserDto {
 
   @ApiProperty({ description: 'User role' })
   role: string;
+
+  @ApiProperty({ description: 'Number of projects assigned to this user' })
+  assignedProjectsCount: number;
+
+  @ApiProperty({ description: 'Number of tasks assigned to this user' })
+  assignedTasksCount: number;
 }
 
 /**
