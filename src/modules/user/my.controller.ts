@@ -1,5 +1,5 @@
-import { Controller, Get } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import { Controller, Get, Query } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { UserService } from './user.service';
 import { CurrentTenant, CurrentUser } from '../../common/decorators';
 import { type JwtPayload } from '../../common/decorators';
@@ -28,8 +28,26 @@ export class MyController {
   @Get('projects')
   @ApiOperation({
     summary: 'Get my projects',
-    description: 'Get all projects where the current user is lead or assignee',
+    description:
+      'Get all projects where the current user is lead or assignee. Optionally paginated using query parameters.',
   })
+  @ApiQuery({ name: 'search', required: false, type: String, description: 'Search projects by name or identifier' })
+  @ApiQuery({ name: 'statusId', required: false, type: String, description: 'Filter projects by status UUID' })
+  @ApiQuery({
+    name: 'priority',
+    required: false,
+    enum: ['low', 'medium', 'high'],
+    description: 'Filter projects by priority',
+  })
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (1-based)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of items per page (max: 100)' })
+  @ApiQuery({
+    name: 'sortBy',
+    required: false,
+    type: String,
+    description: 'Field to sort paginated results by (name, identifier, updatedAt, createdAt; default: createdAt)',
+  })
+  @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'], description: 'Sort order (default: desc)' })
   @ApiResponse({
     status: 200,
     description: 'Projects retrieved successfully',
@@ -38,8 +56,23 @@ export class MyController {
   async getMyProjects(
     @CurrentUser() currentUser: JwtPayload,
     @CurrentTenant() tenantId: string,
+    @Query('search') search?: string,
+    @Query('statusId') statusId?: string,
+    @Query('priority') priority?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: 'asc' | 'desc',
   ): Promise<ProjectResponseDto[]> {
-    const projects = await this.userService.getMyProjects(currentUser.id, tenantId);
+    const projects = await this.userService.getMyProjects(currentUser.id, tenantId, {
+      search,
+      statusId,
+      priority,
+      page,
+      limit,
+      sortBy,
+      sortOrder,
+    });
     return Promise.all(projects.map((project) => this.projectService['transformToResponseDto'](project)));
   }
 
@@ -49,8 +82,27 @@ export class MyController {
   @Get('tasks')
   @ApiOperation({
     summary: 'Get my tasks',
-    description: 'Get all tasks where the current user is an assignee',
+    description: 'Get all tasks where the current user is an assignee. Optionally paginated using query parameters.',
   })
+  @ApiQuery({ name: 'projectId', required: false, description: 'Filter tasks by project UUID' })
+  @ApiQuery({ name: 'search', required: false, type: String, description: 'Search tasks by name or task identifier' })
+  @ApiQuery({ name: 'statusId', required: false, type: String, description: 'Filter tasks by status UUID' })
+  @ApiQuery({
+    name: 'priority',
+    required: false,
+    enum: ['low', 'medium', 'high'],
+    description: 'Filter tasks by priority',
+  })
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (1-based)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of items per page (max: 100)' })
+  @ApiQuery({
+    name: 'sortBy',
+    required: false,
+    type: String,
+    description:
+      'Field to sort paginated results by (name, taskIdentifier, updatedAt, priority, createdAt; default: createdAt)',
+  })
+  @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'], description: 'Sort order (default: desc)' })
   @ApiResponse({
     status: 200,
     description: 'Tasks retrieved successfully',
@@ -59,8 +111,24 @@ export class MyController {
   async getMyTasks(
     @CurrentUser() currentUser: JwtPayload,
     @CurrentTenant() tenantId: string,
+    @Query('projectId') projectId?: string,
+    @Query('search') search?: string,
+    @Query('statusId') statusId?: string,
+    @Query('priority') priority?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: 'asc' | 'desc',
   ): Promise<TaskResponseDto[]> {
-    const tasks = await this.userService.getMyTasks(currentUser.id, tenantId);
+    const tasks = await this.userService.getMyTasks(currentUser.id, tenantId, projectId, {
+      search,
+      statusId,
+      priority,
+      page,
+      limit,
+      sortBy,
+      sortOrder,
+    });
     return Promise.all(tasks.map((task) => this.taskService['transformToResponseDto'](task)));
   }
 }

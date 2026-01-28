@@ -1,5 +1,5 @@
 import { Injectable, Inject, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
-import { eq, and, isNull, inArray, or, sql } from 'drizzle-orm';
+import { eq, and, isNull, inArray, or, sql, ilike, desc, asc } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { Logger } from 'nestjs-pino';
@@ -495,38 +495,176 @@ export class UserService {
   /**
    * Get all projects assigned to a user (lead or assignee)
    */
-  async getMyProjects(userId: string, tenantId: string): Promise<any[]> {
+  async getMyProjects(
+    userId: string,
+    tenantId: string,
+    queryParams?: {
+      search?: string;
+      statusId?: string;
+      priority?: string;
+      page?: number;
+      limit?: number;
+      sortBy?: string;
+      sortOrder?: 'asc' | 'desc';
+    },
+  ): Promise<any[]> {
     this.logger.log(`Finding projects for user: ${userId} in tenant: ${tenantId}`);
 
-    // Find projects where user is lead OR in assignees array
-    const userProjects = await this.db
-      .select()
-      .from(projects)
-      .where(
-        and(
-          eq(projects.tenantId, tenantId),
-          or(eq(projects.leadId, userId), sql`${projects.assignees} @> ARRAY[${userId}]::uuid[]`),
-          isNull(projects.deletedAt),
-        ),
-      );
+    // Build where conditions
+    const conditions = [
+      eq(projects.tenantId, tenantId),
+      or(eq(projects.leadId, userId), sql`${projects.assignees} @> ARRAY[${userId}]::uuid[]`),
+      isNull(projects.deletedAt),
+    ];
 
+    // Add search filter if provided (searches name and identifier)
+    if (queryParams?.search) {
+      const searchTerm = `%${queryParams.search}%`;
+      const searchCondition = or(ilike(projects.name, searchTerm), ilike(projects.identifier, searchTerm));
+      if (searchCondition) {
+        conditions.push(searchCondition);
+      }
+    }
+
+    // Add status filter if provided
+    if (queryParams?.statusId) {
+      conditions.push(eq(projects.statusId, queryParams.statusId));
+    }
+
+    // Add priority filter if provided
+    if (queryParams?.priority) {
+      conditions.push(eq(projects.priority, queryParams.priority as any));
+    }
+
+    const whereConditions = and(...conditions);
+
+    // Build query
+    let query = this.db.select().from(projects).where(whereConditions);
+
+    // Add sorting if pagination is provided
+    if (queryParams && (queryParams.page !== undefined || queryParams.limit !== undefined)) {
+      const sortBy = queryParams.sortBy || 'createdAt';
+      const sortOrder = queryParams.sortOrder || 'desc';
+
+      // Determine sort column - default to createdAt for any invalid field
+      let orderByClause;
+      if (sortBy === 'name') {
+        orderByClause = sortOrder === 'asc' ? asc(projects.name) : desc(projects.name);
+      } else if (sortBy === 'identifier') {
+        orderByClause = sortOrder === 'asc' ? asc(projects.identifier) : desc(projects.identifier);
+      } else if (sortBy === 'updatedAt') {
+        orderByClause = sortOrder === 'asc' ? asc(projects.updatedAt) : desc(projects.updatedAt);
+      } else {
+        // Default to createdAt
+        orderByClause = sortOrder === 'asc' ? asc(projects.createdAt) : desc(projects.createdAt);
+      }
+
+      query = query.orderBy(orderByClause) as any;
+
+      // Add pagination
+      const page = queryParams.page || 1;
+      const limit = Math.min(queryParams.limit || 10, 100); // Max 100 items per page
+      const offset = (page - 1) * limit;
+
+      query = query.limit(limit).offset(offset) as any;
+    } else {
+      // Default sorting by createdAt desc if no pagination
+      query = query.orderBy(desc(projects.createdAt)) as any;
+    }
+
+    const userProjects = await query;
     return userProjects;
   }
 
   /**
    * Get all tasks assigned to a user
    */
-  async getMyTasks(userId: string, tenantId: string): Promise<any[]> {
+  async getMyTasks(
+    userId: string,
+    tenantId: string,
+    projectId?: string,
+    queryParams?: {
+      search?: string;
+      statusId?: string;
+      priority?: string;
+      page?: number;
+      limit?: number;
+      sortBy?: string;
+      sortOrder?: 'asc' | 'desc';
+    },
+  ): Promise<any[]> {
     this.logger.log(`Finding tasks for user: ${userId} in tenant: ${tenantId}`);
 
-    // Find tasks where user is in assignees array
-    const userTasks = await this.db
-      .select()
-      .from(tasks)
-      .where(
-        and(eq(tasks.tenantId, tenantId), sql`${tasks.assignees} @> ARRAY[${userId}]::uuid[]`, isNull(tasks.deletedAt)),
-      );
+    // Build where conditions
+    const conditions = [
+      eq(tasks.tenantId, tenantId),
+      sql`${tasks.assignees} @> ARRAY[${userId}]::uuid[]`,
+      isNull(tasks.deletedAt),
+    ];
 
+    // Add project filter if provided
+    if (projectId) {
+      conditions.push(eq(tasks.projectId, projectId));
+    }
+
+    // Add search filter if provided (searches name and taskIdentifier)
+    if (queryParams?.search) {
+      const searchTerm = `%${queryParams.search}%`;
+      const searchCondition = or(ilike(tasks.name, searchTerm), ilike(tasks.taskIdentifier, searchTerm));
+      if (searchCondition) {
+        conditions.push(searchCondition);
+      }
+    }
+
+    // Add status filter if provided
+    if (queryParams?.statusId) {
+      conditions.push(eq(tasks.statusId, queryParams.statusId));
+    }
+
+    // Add priority filter if provided
+    if (queryParams?.priority) {
+      conditions.push(eq(tasks.priority, queryParams.priority as any));
+    }
+
+    const whereConditions = and(...conditions);
+
+    // Build query
+    let query = this.db.select().from(tasks).where(whereConditions);
+
+    // Add sorting if pagination is provided
+    if (queryParams && (queryParams.page !== undefined || queryParams.limit !== undefined)) {
+      const sortBy = queryParams.sortBy || 'createdAt';
+      const sortOrder = queryParams.sortOrder || 'desc';
+
+      // Determine sort column - default to createdAt for any invalid field
+      let orderByClause;
+      if (sortBy === 'name') {
+        orderByClause = sortOrder === 'asc' ? asc(tasks.name) : desc(tasks.name);
+      } else if (sortBy === 'taskIdentifier') {
+        orderByClause = sortOrder === 'asc' ? asc(tasks.taskIdentifier) : desc(tasks.taskIdentifier);
+      } else if (sortBy === 'updatedAt') {
+        orderByClause = sortOrder === 'asc' ? asc(tasks.updatedAt) : desc(tasks.updatedAt);
+      } else if (sortBy === 'priority') {
+        orderByClause = sortOrder === 'asc' ? asc(tasks.priority) : desc(tasks.priority);
+      } else {
+        // Default to createdAt
+        orderByClause = sortOrder === 'asc' ? asc(tasks.createdAt) : desc(tasks.createdAt);
+      }
+
+      query = query.orderBy(orderByClause) as any;
+
+      // Add pagination
+      const page = queryParams.page || 1;
+      const limit = Math.min(queryParams.limit || 10, 100); // Max 100 items per page
+      const offset = (page - 1) * limit;
+
+      query = query.limit(limit).offset(offset) as any;
+    } else {
+      // Default sorting by createdAt desc if no pagination
+      query = query.orderBy(desc(tasks.createdAt)) as any;
+    }
+
+    const userTasks = await query;
     return userTasks;
   }
 }
