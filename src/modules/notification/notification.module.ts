@@ -10,11 +10,7 @@ import { UserModule } from '../user/user.module';
  * Manages user notifications with real-time WebSocket delivery
  */
 @Module({
-  imports: [
-    DatabaseModule,
-    forwardRef(() => WebSocketModule),
-    UserModule,
-  ],
+  imports: [DatabaseModule, forwardRef(() => WebSocketModule), forwardRef(() => UserModule)],
   controllers: [NotificationController],
   providers: [NotificationService],
   exports: [NotificationService],

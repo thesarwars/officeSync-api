@@ -6,6 +6,7 @@ import { DatabaseModule } from '../../core/db';
 import { ProjectModule } from '../project/project.module';
 import { EmailModule } from '../email/email.module';
 import { FileModule } from '../file/file.module';
+import { NotificationModule } from '../notification/notification.module';
 import { ContentService } from '../content/content.service';
 import { SettingsService } from '../settings/settings.service';
 import { ActivityModule } from '../activity/activity.module';
@@ -17,7 +18,7 @@ import { GanttService } from '../gantt/gantt.service';
  * Depends on ProjectModule for task identifier generation
  */
 @Module({
-  imports: [DatabaseModule, ProjectModule, EmailModule, FileModule, ActivityModule],
+  imports: [DatabaseModule, ProjectModule, EmailModule, FileModule, ActivityModule, NotificationModule],
   controllers: [TaskController],
   providers: [TaskService, TaskLabelToggleService, ContentService, SettingsService, GanttService],
   exports: [TaskService],

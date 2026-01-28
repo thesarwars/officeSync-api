@@ -16,6 +16,8 @@ import { ProjectService } from '../project/project.service';
 import { EmailService } from '../email/email.service';
 import { FileService } from '../file/file.service';
 import { TaskLabelToggleService } from './services/task-label-toggle.service';
+import { NotificationService } from '../notification/notification.service';
+import { NotificationType } from '../notification/enums/notification-type.enum';
 import {
   TaskPriority,
   CreateTaskDto,
@@ -65,6 +67,7 @@ export class TaskService {
     private readonly labelToggleService: TaskLabelToggleService,
     @Inject(forwardRef(() => TimelineLoggerService))
     private readonly timelineLogger: TimelineLoggerService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   /**
@@ -169,6 +172,22 @@ export class TaskService {
         actorId: userId,
         eventTimestamp: task.createdAt,
       });
+    }
+
+    // Send notifications to assignees
+    if (task.assignees && task.assignees.length > 0) {
+      const assigneesToNotify = task.assignees.filter((assigneeId) => assigneeId !== userId);
+      if (assigneesToNotify.length > 0) {
+        await this.notificationService.createBatch(tenantId, assigneesToNotify, NotificationType.TASK_ASSIGNED, {
+          taskId: task.id,
+          taskName: task.name,
+          taskIdentifier,
+          projectId: task.projectId,
+          assignedBy: userId,
+          message: `You have been assigned to task "${task.name}"`,
+        });
+        this.logger.log(`Sent task assignment notifications to ${assigneesToNotify.length} user(s)`);
+      }
     }
 
     this.logger.log(`Task created successfully: ${task.id} with identifier: ${taskIdentifier}`);
@@ -361,8 +380,8 @@ export class TaskService {
   async update(tenantId: string, taskId: string, updateDto: UpdateTaskDto, userId: string): Promise<TaskResponseDto> {
     this.logger.log(`Updating task: ${taskId} for tenant: ${tenantId}`);
 
-    // Verify task exists
-    await this.findOne(tenantId, taskId);
+    // Verify task exists and get current state for comparison
+    const existingTask = await this.findOne(tenantId, taskId);
 
     // If parent task is being changed, verify new parent exists
     if (updateDto.parentTaskId) {
@@ -398,6 +417,52 @@ export class TaskService {
     // Sync labels if provided
     if (labelIds !== undefined) {
       await this.syncLabels(tenantId, taskId, labelIds, userId);
+    }
+
+    // Send notifications for new assignees
+    if (updateDto.assignees) {
+      const existingAssigneeIds = existingTask.assignees?.map((a) => a.id) || [];
+      const newAssigneeIds = updateDto.assignees.filter(
+        (assigneeId) => !existingAssigneeIds.includes(assigneeId) && assigneeId !== userId,
+      );
+
+      if (newAssigneeIds.length > 0) {
+        await this.notificationService.createBatch(tenantId, newAssigneeIds, NotificationType.TASK_ASSIGNED, {
+          taskId: updatedTask.id,
+          taskName: updatedTask.name,
+          taskIdentifier: updatedTask.taskIdentifier,
+          projectId: updatedTask.projectId,
+          assignedBy: userId,
+          message: `You have been assigned to task "${updatedTask.name}"`,
+        });
+        this.logger.log(`Sent task assignment notifications to ${newAssigneeIds.length} new assignee(s)`);
+      }
+    }
+
+    // Send general update notification to existing assignees if significant changes
+    const significantChanges: string[] = [];
+    if (updateDto.name && updateDto.name !== existingTask.name) significantChanges.push('name');
+    if (updateDto.statusId && updateDto.statusId !== existingTask.status?.id) significantChanges.push('status');
+    if (updateDto.priority && updateDto.priority !== existingTask.priority) significantChanges.push('priority');
+    if (updateDto.startDate || updateDto.endDate) significantChanges.push('dates');
+
+    if (significantChanges.length > 0) {
+      const allAssigneeIds = (existingTask.assignees?.map((a) => a.id) || []).filter(
+        (id): id is string => !!id && id !== userId,
+      );
+
+      if (allAssigneeIds.length > 0) {
+        await this.notificationService.createBatch(tenantId, allAssigneeIds, NotificationType.TASK_UPDATED, {
+          taskId: updatedTask.id,
+          taskName: updatedTask.name,
+          taskIdentifier: updatedTask.taskIdentifier,
+          projectId: updatedTask.projectId,
+          changes: significantChanges,
+          updatedBy: userId,
+          message: `Task "${updatedTask.name}" has been updated`,
+        });
+        this.logger.log(`Sent task update notifications to ${allAssigneeIds.length} assignee(s)`);
+      }
     }
 
     this.logger.log(`Task updated successfully: ${taskId}`);

@@ -27,6 +27,8 @@ import { teams } from '../team/schema/team.schema';
 import { EmailService } from '../email/email.service';
 import { FileService } from '../file/file.service';
 import { ProjectLabelToggleService } from './services/project-label-toggle.service';
+import { NotificationService } from '../notification/notification.service';
+import { NotificationType } from '../notification/enums/notification-type.enum';
 
 interface QueryParams {
   search?: string;
@@ -51,6 +53,7 @@ export class ProjectService {
     private readonly emailService: EmailService,
     private readonly fileService: FileService,
     private readonly labelToggleService: ProjectLabelToggleService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   /**
@@ -130,6 +133,44 @@ export class ProjectService {
     if (createDto.labelIds && createDto.labelIds.length > 0) {
       await this.labelToggleService.activateLabels(tenantId, project.id, createDto.labelIds, userId);
       this.logger.log(`Activated ${createDto.labelIds.length} label(s) for project: ${project.id}`);
+    }
+
+    // Send notifications to lead and assignees
+    const notificationRecipients: string[] = [];
+
+    if (project.leadId && project.leadId !== userId) {
+      notificationRecipients.push(project.leadId);
+      // Notify project lead
+      await this.notificationService.createInternal(tenantId, {
+        userId: project.leadId,
+        type: NotificationType.PROJECT_LEAD_ASSIGNED,
+        payload: {
+          projectId: project.id,
+          projectName: project.name,
+          projectIdentifier: identifier,
+          assignedBy: userId,
+          message: `You have been assigned as lead for project "${project.name}"`,
+        },
+      });
+    }
+
+    if (project.assignees && project.assignees.length > 0) {
+      const assigneesToNotify = project.assignees.filter((assigneeId) => assigneeId !== userId);
+      if (assigneesToNotify.length > 0) {
+        notificationRecipients.push(...assigneesToNotify);
+        // Notify assignees
+        await this.notificationService.createBatch(tenantId, assigneesToNotify, NotificationType.PROJECT_ASSIGNED, {
+          projectId: project.id,
+          projectName: project.name,
+          projectIdentifier: identifier,
+          assignedBy: userId,
+          message: `You have been assigned to project "${project.name}"`,
+        });
+      }
+    }
+
+    if (notificationRecipients.length > 0) {
+      this.logger.log(`Sent project assignment notifications to ${notificationRecipients.length} user(s)`);
     }
 
     this.logger.log(`Project created successfully: ${project.id} with identifier: ${identifier}`);
@@ -272,8 +313,8 @@ export class ProjectService {
   ): Promise<ProjectResponseDto> {
     this.logger.log(`Updating project: ${projectId} for tenant: ${tenantId}`);
 
-    // Verify project exists
-    await this.findOne(tenantId, projectId);
+    // Verify project exists and get current state for comparison
+    const existingProject = await this.findOne(tenantId, projectId);
 
     // If identifier is being changed, check uniqueness
     if (updateDto.identifier) {
@@ -319,6 +360,65 @@ export class ProjectService {
     // Sync labels if provided
     if (labelIds !== undefined) {
       await this.syncLabels(tenantId, projectId, labelIds, userId);
+    }
+
+    // Send notifications for lead changes
+    if (updateDto.leadId && updateDto.leadId !== existingProject.lead?.id && updateDto.leadId !== userId) {
+      await this.notificationService.createInternal(tenantId, {
+        userId: updateDto.leadId,
+        type: NotificationType.PROJECT_LEAD_ASSIGNED,
+        payload: {
+          projectId: updatedProject.id,
+          projectName: updatedProject.name,
+          projectIdentifier: updatedProject.identifier,
+          assignedBy: userId,
+          message: `You have been assigned as lead for project "${updatedProject.name}"`,
+        },
+      });
+    }
+
+    // Send notifications for new assignees
+    if (updateDto.assignees) {
+      const existingAssigneeIds = existingProject.assignees?.map((a) => a.id) || [];
+      const newAssigneeIds = updateDto.assignees.filter(
+        (assigneeId) => !existingAssigneeIds.includes(assigneeId) && assigneeId !== userId,
+      );
+
+      if (newAssigneeIds.length > 0) {
+        await this.notificationService.createBatch(tenantId, newAssigneeIds, NotificationType.PROJECT_ASSIGNED, {
+          projectId: updatedProject.id,
+          projectName: updatedProject.name,
+          projectIdentifier: updatedProject.identifier,
+          assignedBy: userId,
+          message: `You have been assigned to project "${updatedProject.name}"`,
+        });
+        this.logger.log(`Sent project assignment notifications to ${newAssigneeIds.length} new assignee(s)`);
+      }
+    }
+
+    // Send general update notification to existing members if significant changes
+    const significantChanges: string[] = [];
+    if (updateDto.name && updateDto.name !== existingProject.name) significantChanges.push('name');
+    if (updateDto.statusId && updateDto.statusId !== existingProject.status?.id) significantChanges.push('status');
+    if (updateDto.priority && updateDto.priority !== existingProject.priority) significantChanges.push('priority');
+    if (updateDto.startDate || updateDto.endDate) significantChanges.push('dates');
+
+    if (significantChanges.length > 0) {
+      const allMemberIds = [existingProject.lead?.id, ...(existingProject.assignees?.map((a) => a.id) || [])].filter(
+        (id): id is string => !!id && id !== userId,
+      );
+
+      if (allMemberIds.length > 0) {
+        await this.notificationService.createBatch(tenantId, allMemberIds, NotificationType.PROJECT_UPDATED, {
+          projectId: updatedProject.id,
+          projectName: updatedProject.name,
+          projectIdentifier: updatedProject.identifier,
+          changes: significantChanges,
+          updatedBy: userId,
+          message: `Project "${updatedProject.name}" has been updated`,
+        });
+        this.logger.log(`Sent project update notifications to ${allMemberIds.length} member(s)`);
+      }
     }
 
     this.logger.log(`Project updated successfully: ${projectId}`);

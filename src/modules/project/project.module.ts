@@ -11,13 +11,14 @@ import { SettingsService } from '../settings/settings.service';
 import { EmailModule } from '../email/email.module';
 import { FileModule } from '../file/file.module';
 import { ActivityModule } from '../activity/activity.module';
+import { NotificationModule } from '../notification/notification.module';
 
 /**
  * Project Module
  * Handles project management and email linking
  */
 @Module({
-  imports: [DatabaseModule, EmailModule, FileModule, ActivityModule],
+  imports: [DatabaseModule, EmailModule, FileModule, ActivityModule, NotificationModule],
   controllers: [ProjectController],
   providers: [
     ProjectService,
