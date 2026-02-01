@@ -91,7 +91,7 @@ export class ReminderProcessor extends WorkerHost {
         triggerAt: reminder.triggerAt.toISOString(),
       };
 
-      this.wsGateway.emitToUser(userId, 'reminder:trigger', reminderEvent);
+      this.wsGateway.emitToUser(userId, 'reminder:triggered', reminderEvent);
 
       // Update reminder status to completed
       await this.db
