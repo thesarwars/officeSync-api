@@ -1,5 +1,5 @@
 import { Injectable, Logger, Inject, NotFoundException, forwardRef } from '@nestjs/common';
-import { and, eq, gte, isNull, lte, desc } from 'drizzle-orm';
+import { and, eq, gte, isNull, lte, desc, count } from 'drizzle-orm';
 import { DRIZZLE_CLIENT, type Database } from '../../core/db';
 import { notifications } from './schema/notification.schema';
 import { CreateNotificationDto, InternalCreateNotificationDto } from './dto/create-notification.dto';
@@ -44,9 +44,7 @@ export class NotificationService {
         id: notification.id,
         userId: notification.userId,
         type: notification.type,
-        payload: typeof notification.payload === 'string' 
-          ? JSON.parse(notification.payload) 
-          : notification.payload,
+        payload: typeof notification.payload === 'string' ? JSON.parse(notification.payload) : notification.payload,
         createdAt: notification.createdAt.toISOString(),
       };
 
@@ -146,18 +144,20 @@ export class NotificationService {
     }));
 
     // Count total
-    const [{ count }] = await this.db
-      .select({ count: notifications.id })
+    const [result] = await this.db
+      .select({ count: count() })
       .from(notifications)
       .where(and(...conditions));
+
+    const total = result?.count ? Number(result.count) : items.length;
 
     return {
       items: parsedItems,
       meta: {
-        total: Number(count) || items.length,
+        total,
         page,
         limit,
-        totalPages: Math.ceil((Number(count) || items.length) / limit),
+        totalPages: Math.ceil(total / limit),
       },
     };
   }
@@ -239,11 +239,7 @@ export class NotificationService {
   /**
    * Mark multiple notifications as read
    */
-  async markMultipleAsRead(
-    notificationIds: string[],
-    userId: string,
-    tenantId: string,
-  ): Promise<void> {
+  async markMultipleAsRead(notificationIds: string[], userId: string, tenantId: string): Promise<void> {
     for (const notificationId of notificationIds) {
       await this.markAsRead(notificationId, userId, tenantId);
     }
@@ -298,8 +294,8 @@ export class NotificationService {
    * Get unread notification count
    */
   async getUnreadCount(userId: string, tenantId: string): Promise<number> {
-    const [{ count }] = await this.db
-      .select({ count: notifications.id })
+    const [result] = await this.db
+      .select({ count: count() })
       .from(notifications)
       .where(
         and(
@@ -310,6 +306,6 @@ export class NotificationService {
         ),
       );
 
-    return Number(count) || 0;
+    return result?.count ? Number(result.count) : 0;
   }
 }
