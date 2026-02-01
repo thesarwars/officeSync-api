@@ -1,4 +1,12 @@
-import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Inject,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+  Logger,
+  forwardRef,
+} from '@nestjs/common';
 import { eq, and, isNull, inArray, desc, asc, sql, or, ilike } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
@@ -29,6 +37,7 @@ import { FileService } from '../file/file.service';
 import { ProjectLabelToggleService } from './services/project-label-toggle.service';
 import { NotificationService } from '../notification/notification.service';
 import { NotificationType } from '../notification/enums/notification-type.enum';
+import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 
 interface QueryParams {
   search?: string;
@@ -54,6 +63,7 @@ export class ProjectService {
     private readonly fileService: FileService,
     private readonly labelToggleService: ProjectLabelToggleService,
     private readonly notificationService: NotificationService,
+    @Inject(forwardRef(() => AppWebSocketGateway)) private readonly wsGateway: AppWebSocketGateway,
   ) {}
 
   /**
@@ -383,6 +393,7 @@ export class ProjectService {
       const newAssigneeIds = updateDto.assignees.filter(
         (assigneeId) => !existingAssigneeIds.includes(assigneeId) && assigneeId !== userId,
       );
+      const removedAssigneeIds = existingAssigneeIds.filter((assigneeId) => !updateDto.assignees!.includes(assigneeId));
 
       if (newAssigneeIds.length > 0) {
         await this.notificationService.createBatch(tenantId, newAssigneeIds, NotificationType.PROJECT_ASSIGNED, {
@@ -393,6 +404,30 @@ export class ProjectService {
           message: `You have been assigned to project "${updatedProject.name}"`,
         });
         this.logger.log(`Sent project assignment notifications to ${newAssigneeIds.length} new assignee(s)`);
+
+        // Emit WebSocket event for each new member
+        for (const newAssigneeId of newAssigneeIds) {
+          this.wsGateway.emitToProject(projectId, 'project:member-added', {
+            projectId: updatedProject.id,
+            userId: newAssigneeId,
+            role: 'assignee',
+            addedBy: userId,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
+
+      // Emit WebSocket events for removed members
+      if (removedAssigneeIds.length > 0) {
+        for (const removedAssigneeId of removedAssigneeIds) {
+          this.wsGateway.emitToProject(projectId, 'project:member-removed', {
+            projectId: updatedProject.id,
+            userId: removedAssigneeId,
+            removedBy: userId,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        this.logger.log(`Removed ${removedAssigneeIds.length} assignee(s) from project`);
       }
     }
 
@@ -418,6 +453,25 @@ export class ProjectService {
           message: `Project "${updatedProject.name}" has been updated`,
         });
         this.logger.log(`Sent project update notifications to ${allMemberIds.length} member(s)`);
+      }
+
+      // Emit WebSocket event for project updates
+      this.wsGateway.emitToProject(projectId, 'project:updated', {
+        projectId: updatedProject.id,
+        changes: significantChanges,
+        updatedBy: userId,
+        timestamp: new Date().toISOString(),
+      });
+
+      // Emit specific status change event if status changed
+      if (updateDto.statusId && updateDto.statusId !== existingProject.status?.id) {
+        this.wsGateway.emitToProject(projectId, 'project:status-changed', {
+          projectId: updatedProject.id,
+          oldStatus: existingProject.status?.name || null,
+          newStatus: updatedProject.statusId,
+          updatedBy: userId,
+          timestamp: new Date().toISOString(),
+        });
       }
     }
 

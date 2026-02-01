@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { ProjectController } from './project.controller';
 import { ProjectService } from './project.service';
 import { ProjectLabelToggleService } from './services/project-label-toggle.service';
@@ -12,13 +12,21 @@ import { EmailModule } from '../email/email.module';
 import { FileModule } from '../file/file.module';
 import { ActivityModule } from '../activity/activity.module';
 import { NotificationModule } from '../notification/notification.module';
+import { WebSocketModule } from '../websocket/websocket.module';
 
 /**
  * Project Module
  * Handles project management and email linking
  */
 @Module({
-  imports: [DatabaseModule, EmailModule, FileModule, ActivityModule, NotificationModule],
+  imports: [
+    DatabaseModule,
+    EmailModule,
+    FileModule,
+    ActivityModule,
+    NotificationModule,
+    forwardRef(() => WebSocketModule),
+  ],
   controllers: [ProjectController],
   providers: [
     ProjectService,

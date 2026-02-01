@@ -18,6 +18,7 @@ import { FileService } from '../file/file.service';
 import { TaskLabelToggleService } from './services/task-label-toggle.service';
 import { NotificationService } from '../notification/notification.service';
 import { NotificationType } from '../notification/enums/notification-type.enum';
+import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import {
   TaskPriority,
   CreateTaskDto,
@@ -68,6 +69,7 @@ export class TaskService {
     @Inject(forwardRef(() => TimelineLoggerService))
     private readonly timelineLogger: TimelineLoggerService,
     private readonly notificationService: NotificationService,
+    @Inject(forwardRef(() => AppWebSocketGateway)) private readonly wsGateway: AppWebSocketGateway,
   ) {}
 
   /**
@@ -419,12 +421,13 @@ export class TaskService {
       await this.syncLabels(tenantId, taskId, labelIds, userId);
     }
 
-    // Send notifications for new assignees
+    // Send notifications for new assignees and emit WebSocket events
     if (updateDto.assignees) {
       const existingAssigneeIds = existingTask.assignees?.map((a) => a.id) || [];
       const newAssigneeIds = updateDto.assignees.filter(
         (assigneeId) => !existingAssigneeIds.includes(assigneeId) && assigneeId !== userId,
       );
+      const removedAssigneeIds = existingAssigneeIds.filter((assigneeId) => !updateDto.assignees!.includes(assigneeId));
 
       if (newAssigneeIds.length > 0) {
         await this.notificationService.createBatch(tenantId, newAssigneeIds, NotificationType.TASK_ASSIGNED, {
@@ -436,6 +439,53 @@ export class TaskService {
           message: `You have been assigned to task "${updatedTask.name}"`,
         });
         this.logger.log(`Sent task assignment notifications to ${newAssigneeIds.length} new assignee(s)`);
+
+        // Emit WebSocket events for each new assignee
+        for (const newAssigneeId of newAssigneeIds) {
+          this.wsGateway.emitToTask(taskId, 'task:assigned', {
+            taskId: updatedTask.id,
+            projectId: updatedTask.projectId,
+            userId: newAssigneeId,
+            assignedBy: userId,
+            timestamp: new Date().toISOString(),
+          });
+
+          // Also emit to project room if task belongs to a project
+          if (updatedTask.projectId) {
+            this.wsGateway.emitToProject(updatedTask.projectId, 'task:assigned', {
+              taskId: updatedTask.id,
+              projectId: updatedTask.projectId,
+              userId: newAssigneeId,
+              assignedBy: userId,
+              timestamp: new Date().toISOString(),
+            });
+          }
+        }
+      }
+
+      // Emit WebSocket events for removed assignees
+      if (removedAssigneeIds.length > 0) {
+        for (const removedAssigneeId of removedAssigneeIds) {
+          this.wsGateway.emitToTask(taskId, 'task:unassigned', {
+            taskId: updatedTask.id,
+            projectId: updatedTask.projectId,
+            userId: removedAssigneeId,
+            unassignedBy: userId,
+            timestamp: new Date().toISOString(),
+          });
+
+          // Also emit to project room
+          if (updatedTask.projectId) {
+            this.wsGateway.emitToProject(updatedTask.projectId, 'task:unassigned', {
+              taskId: updatedTask.id,
+              projectId: updatedTask.projectId,
+              userId: removedAssigneeId,
+              unassignedBy: userId,
+              timestamp: new Date().toISOString(),
+            });
+          }
+        }
+        this.logger.log(`Removed ${removedAssigneeIds.length} assignee(s) from task`);
       }
     }
 
@@ -462,6 +512,50 @@ export class TaskService {
           message: `Task "${updatedTask.name}" has been updated`,
         });
         this.logger.log(`Sent task update notifications to ${allAssigneeIds.length} assignee(s)`);
+      }
+
+      // Emit WebSocket event for task updates
+      this.wsGateway.emitToTask(taskId, 'task:updated', {
+        taskId: updatedTask.id,
+        projectId: updatedTask.projectId,
+        changes: significantChanges,
+        updatedBy: userId,
+        timestamp: new Date().toISOString(),
+      });
+
+      // Also emit to project room if task belongs to a project
+      if (updatedTask.projectId) {
+        this.wsGateway.emitToProject(updatedTask.projectId, 'task:updated', {
+          taskId: updatedTask.id,
+          projectId: updatedTask.projectId,
+          changes: significantChanges,
+          updatedBy: userId,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      // Emit specific status change event if status changed
+      if (updateDto.statusId && updateDto.statusId !== existingTask.status?.id) {
+        this.wsGateway.emitToTask(taskId, 'task:status-changed', {
+          taskId: updatedTask.id,
+          projectId: updatedTask.projectId,
+          oldStatus: existingTask.status?.name || null,
+          newStatus: updatedTask.statusId,
+          updatedBy: userId,
+          timestamp: new Date().toISOString(),
+        });
+
+        // Also emit to project room
+        if (updatedTask.projectId) {
+          this.wsGateway.emitToProject(updatedTask.projectId, 'task:status-changed', {
+            taskId: updatedTask.id,
+            projectId: updatedTask.projectId,
+            oldStatus: existingTask.status?.name || null,
+            newStatus: updatedTask.statusId,
+            updatedBy: userId,
+            timestamp: new Date().toISOString(),
+          });
+        }
       }
     }
 
