@@ -514,6 +514,23 @@ export class ReminderService {
   }
 
   /**
+   * Format reminder type to human-readable string
+   * Example: "email_followup" -> "Email followup"
+   */
+  private formatReminderType(type: string): string {
+    return type
+      .split('_')
+      .map((word, index) => {
+        // Capitalize first word, lowercase rest
+        if (index === 0) {
+          return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+        }
+        return word.toLowerCase();
+      })
+      .join(' ');
+  }
+
+  /**
    * Map database reminder to DTO
    */
   private mapToDto(reminder: any): ReminderDto {
@@ -526,7 +543,7 @@ export class ReminderService {
       targetId: reminder.targetId,
       triggerAt: reminder.triggerAt,
       ruleText: reminder.ruleText,
-      body: reminder.body,
+      body: reminder.body || this.formatReminderType(reminder.type),
       note: reminder.note,
       status: reminder.status as ReminderStatus,
       statusChangedAt: reminder.statusChangedAt,
