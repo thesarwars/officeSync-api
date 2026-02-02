@@ -176,6 +176,9 @@ export class TaskService {
       });
     }
 
+    // Get actor user object for notifications
+    const actor = await this.notificationService.getUserForNotification(userId);
+
     // Send notifications to assignees
     if (task.assignees && task.assignees.length > 0) {
       const assigneesToNotify = task.assignees.filter((assigneeId) => assigneeId !== userId);
@@ -185,8 +188,9 @@ export class TaskService {
           taskName: task.name,
           taskIdentifier,
           projectId: task.projectId,
-          assignedBy: userId,
-          message: `You have been assigned to task "${task.name}"`,
+          actor,
+          message: `${actor.displayName} assigned you to a new task "${task.name}"`,
+          timestamp: new Date().toISOString(),
         });
         this.logger.log(`Sent task assignment notifications to ${assigneesToNotify.length} user(s)`);
       }
@@ -421,6 +425,9 @@ export class TaskService {
       await this.syncLabels(tenantId, taskId, labelIds, userId);
     }
 
+    // Get actor user object for notifications
+    const actor = await this.notificationService.getUserForNotification(userId);
+
     // Send notifications for new assignees and emit WebSocket events
     if (updateDto.assignees) {
       const existingAssigneeIds = existingTask.assignees?.map((a) => a.id) || [];
@@ -435,8 +442,8 @@ export class TaskService {
           taskName: updatedTask.name,
           taskIdentifier: updatedTask.taskIdentifier,
           projectId: updatedTask.projectId,
-          assignedBy: userId,
-          message: `You have been assigned to task "${updatedTask.name}"`,
+          actor,
+          message: `${actor.displayName} assigned you to task "${updatedTask.name}"`,
         });
         this.logger.log(`Sent task assignment notifications to ${newAssigneeIds.length} new assignee(s)`);
 
@@ -446,7 +453,7 @@ export class TaskService {
             taskId: updatedTask.id,
             projectId: updatedTask.projectId,
             userId: newAssigneeId,
-            assignedBy: userId,
+            actor,
             timestamp: new Date().toISOString(),
           });
 
@@ -456,7 +463,7 @@ export class TaskService {
               taskId: updatedTask.id,
               projectId: updatedTask.projectId,
               userId: newAssigneeId,
-              assignedBy: userId,
+              actor,
               timestamp: new Date().toISOString(),
             });
           }
@@ -470,7 +477,7 @@ export class TaskService {
             taskId: updatedTask.id,
             projectId: updatedTask.projectId,
             userId: removedAssigneeId,
-            unassignedBy: userId,
+            actor,
             timestamp: new Date().toISOString(),
           });
 
@@ -480,7 +487,7 @@ export class TaskService {
               taskId: updatedTask.id,
               projectId: updatedTask.projectId,
               userId: removedAssigneeId,
-              unassignedBy: userId,
+              actor,
               timestamp: new Date().toISOString(),
             });
           }
@@ -489,14 +496,166 @@ export class TaskService {
       }
     }
 
-    // Send general update notification to existing assignees if significant changes
-    const significantChanges: string[] = [];
-    if (updateDto.name && updateDto.name !== existingTask.name) significantChanges.push('name');
-    if (updateDto.statusId && updateDto.statusId !== existingTask.status?.id) significantChanges.push('status');
-    if (updateDto.priority && updateDto.priority !== existingTask.priority) significantChanges.push('priority');
-    if (updateDto.startDate || updateDto.endDate) significantChanges.push('dates');
+    // Track ALL field changes with old/new values
+    const changes: string[] = [];
+    const changeDetails: Record<string, { from: any; to: any }> = {};
 
-    if (significantChanges.length > 0) {
+    // Track name change
+    if (updateDto.name && updateDto.name !== existingTask.name) {
+      changes.push('name');
+      changeDetails.name = { from: existingTask.name, to: updateDto.name };
+    }
+
+    // Track status change
+    if (updateDto.statusId && updateDto.statusId !== existingTask.status?.id) {
+      changes.push('status');
+      // Fetch new status name
+      const [newStatus] = await this.db
+        .select({ name: taskStatuses.name })
+        .from(taskStatuses)
+        .where(eq(taskStatuses.id, updateDto.statusId))
+        .limit(1);
+      changeDetails.status = {
+        from: existingTask.status?.name || null,
+        to: newStatus?.name || updateDto.statusId,
+      };
+    }
+
+    // Track priority change
+    if (updateDto.priority && updateDto.priority !== existingTask.priority) {
+      changes.push('priority');
+      changeDetails.priority = { from: existingTask.priority, to: updateDto.priority };
+    }
+
+    // Track budget change
+    if (updateDto.budget !== undefined && updateDto.budget !== existingTask.budget) {
+      changes.push('budget');
+      changeDetails.budget = { from: existingTask.budget, to: updateDto.budget };
+    }
+
+    // Track shortSummary change
+    if (updateDto.shortSummary !== undefined && updateDto.shortSummary !== existingTask.shortSummary) {
+      changes.push('shortSummary');
+      changeDetails.shortSummary = { from: existingTask.shortSummary, to: updateDto.shortSummary };
+    }
+
+    // Track description change
+    if (updateDto.description !== undefined && updateDto.description !== existingTask.description) {
+      changes.push('description');
+      changeDetails.description = { from: existingTask.description, to: updateDto.description };
+    }
+
+    // Track startDate change
+    if (updateDto.startDate !== undefined && updateDto.startDate !== existingTask.startDate) {
+      changes.push('startDate');
+      changeDetails.startDate = { from: existingTask.startDate, to: updateDto.startDate };
+    }
+
+    // Track endDate change
+    if (updateDto.endDate !== undefined && updateDto.endDate !== existingTask.endDate) {
+      changes.push('endDate');
+      changeDetails.endDate = { from: existingTask.endDate, to: updateDto.endDate };
+    }
+
+    // Track projectId change
+    if (updateDto.projectId !== undefined && updateDto.projectId !== existingTask.project?.id) {
+      changes.push('project');
+      // Fetch new project name if projectId is provided (not null)
+      let newProjectName: string | null = null;
+      if (updateDto.projectId) {
+        const [newProject] = await this.db
+          .select({ name: projects.name })
+          .from(projects)
+          .where(eq(projects.id, updateDto.projectId))
+          .limit(1);
+        newProjectName = newProject?.name || updateDto.projectId;
+      }
+      changeDetails.project = {
+        from: existingTask.project?.name || null,
+        to: newProjectName,
+      };
+    }
+
+    // Track parentTaskId change
+    if (updateDto.parentTaskId !== undefined) {
+      // existingTask only has parentTaskIdentifier, not full parentTask object
+      // We compare by checking if parentTaskId is being set/changed
+      const existingParentId = existingTask.parentTaskIdentifier ? 'has-parent' : null;
+      const newParentId = updateDto.parentTaskId || null;
+
+      if ((existingParentId !== null && newParentId === null) || (existingParentId === null && newParentId !== null)) {
+        changes.push('parentTask');
+        // Fetch new parent task name if parentTaskId is provided (not null)
+        let newParentTaskName: string | null = null;
+        if (updateDto.parentTaskId) {
+          const [newParentTask] = await this.db
+            .select({ name: tasks.name })
+            .from(tasks)
+            .where(eq(tasks.id, updateDto.parentTaskId))
+            .limit(1);
+          newParentTaskName = newParentTask?.name || updateDto.parentTaskId;
+        }
+        changeDetails.parentTask = {
+          from: existingTask.parentTaskIdentifier || null,
+          to: newParentTaskName,
+        };
+      }
+    }
+
+    // Track teamId change
+    if (updateDto.teamId !== undefined && updateDto.teamId !== existingTask.team?.id) {
+      changes.push('team');
+      // Fetch new team name if teamId is provided (not null)
+      let newTeamName: string | null = null;
+      if (updateDto.teamId) {
+        const [newTeam] = await this.db
+          .select({ name: teams.name })
+          .from(teams)
+          .where(eq(teams.id, updateDto.teamId))
+          .limit(1);
+        newTeamName = newTeam?.name || updateDto.teamId;
+      }
+      changeDetails.team = {
+        from: existingTask.team?.name || null,
+        to: newTeamName,
+      };
+    }
+
+    // Track assignees change (already handled with task:assigned/unassigned events, but track for completeness)
+    if (updateDto.assignees) {
+      const existingAssigneeIds = existingTask.assignees?.map((a) => a.id) || [];
+      const newAssigneeIds = updateDto.assignees;
+      const assigneesChanged =
+        JSON.stringify([...existingAssigneeIds].sort()) !== JSON.stringify([...newAssigneeIds].sort());
+
+      if (assigneesChanged) {
+        changes.push('assignees');
+        changeDetails.assignees = {
+          from: existingAssigneeIds,
+          to: newAssigneeIds,
+        };
+      }
+    }
+
+    // Track label changes (if labelIds was provided, labels were synced)
+    if (labelIds !== undefined) {
+      const existingLabelIds = existingTask.activeLabels?.map((l) => l.id) || [];
+      const labelsChanged = JSON.stringify([...existingLabelIds].sort()) !== JSON.stringify([...labelIds].sort());
+
+      if (labelsChanged) {
+        changes.push('labels');
+        changeDetails.labels = {
+          from: existingLabelIds,
+          to: labelIds,
+        };
+      }
+    }
+
+    // Send notification and emit WebSocket event if ANY changes occurred
+    if (changes.length > 0) {
+      // Generate contextual message describing the changes
+      const message = this.generateTaskUpdateMessage(actor.displayName, updatedTask.name, changes, changeDetails);
+
       const allAssigneeIds = (existingTask.assignees?.map((a) => a.id) || []).filter(
         (id): id is string => !!id && id !== userId,
       );
@@ -507,19 +666,22 @@ export class TaskService {
           taskName: updatedTask.name,
           taskIdentifier: updatedTask.taskIdentifier,
           projectId: updatedTask.projectId,
-          changes: significantChanges,
-          updatedBy: userId,
-          message: `Task "${updatedTask.name}" has been updated`,
+          changes,
+          changeDetails,
+          actor,
+          message,
+          timestamp: new Date().toISOString(),
         });
         this.logger.log(`Sent task update notifications to ${allAssigneeIds.length} assignee(s)`);
       }
 
-      // Emit WebSocket event for task updates
+      // Emit WebSocket event for task updates with full change tracking
       this.wsGateway.emitToTask(taskId, 'task:updated', {
         taskId: updatedTask.id,
         projectId: updatedTask.projectId,
-        changes: significantChanges,
-        updatedBy: userId,
+        changes,
+        changeDetails,
+        actor,
         timestamp: new Date().toISOString(),
       });
 
@@ -528,35 +690,14 @@ export class TaskService {
         this.wsGateway.emitToProject(updatedTask.projectId, 'task:updated', {
           taskId: updatedTask.id,
           projectId: updatedTask.projectId,
-          changes: significantChanges,
-          updatedBy: userId,
+          changes,
+          changeDetails,
+          actor,
           timestamp: new Date().toISOString(),
         });
       }
 
-      // Emit specific status change event if status changed
-      if (updateDto.statusId && updateDto.statusId !== existingTask.status?.id) {
-        this.wsGateway.emitToTask(taskId, 'task:status-changed', {
-          taskId: updatedTask.id,
-          projectId: updatedTask.projectId,
-          oldStatus: existingTask.status?.name || null,
-          newStatus: updatedTask.statusId,
-          updatedBy: userId,
-          timestamp: new Date().toISOString(),
-        });
-
-        // Also emit to project room
-        if (updatedTask.projectId) {
-          this.wsGateway.emitToProject(updatedTask.projectId, 'task:status-changed', {
-            taskId: updatedTask.id,
-            projectId: updatedTask.projectId,
-            oldStatus: existingTask.status?.name || null,
-            newStatus: updatedTask.statusId,
-            updatedBy: userId,
-            timestamp: new Date().toISOString(),
-          });
-        }
-      }
+      this.logger.log(`Task updated with changes: ${changes.join(', ')}`);
     }
 
     this.logger.log(`Task updated successfully: ${taskId}`);
@@ -697,6 +838,103 @@ export class TaskService {
       .where(eq(taskEmails.id, messageLink.id));
 
     this.logger.log(`Message unlinked successfully from task: ${taskId}`);
+  }
+
+  /**
+   * Generate contextual message for task update notification
+   * Example: "John Doe updated task 'Fix Login Bug' - changed status to Completed, priority to high, and budget to $5,000"
+   */
+  private generateTaskUpdateMessage(
+    actorName: string,
+    taskName: string,
+    changes: string[],
+    changeDetails: Record<string, { from: any; to: any }>,
+  ): string {
+    const changeParts: string[] = [];
+
+    changes.forEach((field) => {
+      const detail = changeDetails[field];
+      if (!detail) return;
+
+      switch (field) {
+        case 'status':
+          changeParts.push(`status to ${detail.to}`);
+          break;
+        case 'priority':
+          changeParts.push(`priority to ${detail.to}`);
+          break;
+        case 'budget':
+          if (detail.to !== null) {
+            changeParts.push(`budget to $${detail.to.toLocaleString()}`);
+          } else {
+            changeParts.push('removed budget');
+          }
+          break;
+        case 'name':
+          changeParts.push(`name to "${detail.to}"`);
+          break;
+        case 'startDate':
+          changeParts.push(`start date to ${detail.to}`);
+          break;
+        case 'endDate':
+          changeParts.push(`end date to ${detail.to}`);
+          break;
+        case 'description':
+          changeParts.push('description');
+          break;
+        case 'shortSummary':
+          changeParts.push('summary');
+          break;
+        case 'project':
+          changeParts.push(`project to ${detail.to}`);
+          break;
+        case 'parentTask':
+          changeParts.push(`parent task to ${detail.to}`);
+          break;
+        case 'team':
+          changeParts.push(`team to ${detail.to}`);
+          break;
+        case 'assignees':
+          const addedCount = (detail.to as string[]).filter((id) => !(detail.from as string[]).includes(id)).length;
+          const removedCount = (detail.from as string[]).filter((id) => !(detail.to as string[]).includes(id)).length;
+          if (addedCount > 0 && removedCount > 0) {
+            changeParts.push(`assignees (${addedCount} added, ${removedCount} removed)`);
+          } else if (addedCount > 0) {
+            changeParts.push(`${addedCount} assignee${addedCount > 1 ? 's' : ''}`);
+          } else if (removedCount > 0) {
+            changeParts.push(`removed ${removedCount} assignee${removedCount > 1 ? 's' : ''}`);
+          }
+          break;
+        case 'labels':
+          const labelsAdded = (detail.to as string[]).filter((id) => !(detail.from as string[]).includes(id)).length;
+          const labelsRemoved = (detail.from as string[]).filter((id) => !(detail.to as string[]).includes(id)).length;
+          if (labelsAdded > 0 && labelsRemoved > 0) {
+            changeParts.push(`labels (${labelsAdded} added, ${labelsRemoved} removed)`);
+          } else if (labelsAdded > 0) {
+            changeParts.push(`${labelsAdded} label${labelsAdded > 1 ? 's' : ''}`);
+          } else if (labelsRemoved > 0) {
+            changeParts.push(`removed ${labelsRemoved} label${labelsRemoved > 1 ? 's' : ''}`);
+          }
+          break;
+        default:
+          changeParts.push(field);
+      }
+    });
+
+    if (changeParts.length === 0) {
+      return `${actorName} updated task "${taskName}"`;
+    }
+
+    if (changeParts.length === 1) {
+      return `${actorName} updated task "${taskName}" - changed ${changeParts[0]}`;
+    }
+
+    if (changeParts.length === 2) {
+      return `${actorName} updated task "${taskName}" - changed ${changeParts[0]} and ${changeParts[1]}`;
+    }
+
+    const lastChange = changeParts.pop();
+    return `${actorName} updated task "${taskName}" - changed ${changeParts.join(', ')}, and ${lastChange}`;
   }
 
   /**

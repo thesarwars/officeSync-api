@@ -22,6 +22,44 @@ export class NotificationService {
   ) {}
 
   /**
+   * Get user details for notifications
+   * Returns user object with id, displayName, email, and avatarUrl
+   * Used by other services to build notification payloads
+   */
+  async getUserForNotification(userId: string): Promise<{
+    id: string;
+    displayName: string;
+    email: string;
+    avatarUrl: string | null;
+  }> {
+    // Import users from schema dynamically to avoid circular dependencies
+    const { users } = await import('../../schema.js');
+
+    const [user] = await this.db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    if (!user) {
+      // Return minimal info if user not found
+      return {
+        id: userId,
+        displayName: 'Unknown User',
+        email: '',
+        avatarUrl: null,
+      };
+    }
+
+    return user;
+  }
+
+  /**
    * Create a new notification and emit via WebSocket
    */
   async create(dto: CreateNotificationDto): Promise<any> {

@@ -148,6 +148,9 @@ export class ProjectService {
     // Send notifications to lead and assignees
     const notificationRecipients: string[] = [];
 
+    // Get actor user object for notifications
+    const actor = await this.notificationService.getUserForNotification(userId);
+
     if (project.leadId && project.leadId !== userId) {
       notificationRecipients.push(project.leadId);
       // Notify project lead
@@ -158,8 +161,9 @@ export class ProjectService {
           projectId: project.id,
           projectName: project.name,
           projectIdentifier: identifier,
-          assignedBy: userId,
-          message: `You have been assigned as lead for project "${project.name}"`,
+          actor,
+          message: `${actor.displayName} assigned you as lead for a new project "${project.name}"`,
+          timestamp: new Date().toISOString(),
         },
       });
     }
@@ -173,8 +177,9 @@ export class ProjectService {
           projectId: project.id,
           projectName: project.name,
           projectIdentifier: identifier,
-          assignedBy: userId,
-          message: `You have been assigned to project "${project.name}"`,
+          actor,
+          message: `${actor.displayName} assigned you to a new project "${project.name}"`,
+          timestamp: new Date().toISOString(),
         });
       }
     }
@@ -372,6 +377,9 @@ export class ProjectService {
       await this.syncLabels(tenantId, projectId, labelIds, userId);
     }
 
+    // Get actor user object for notifications
+    const actor = await this.notificationService.getUserForNotification(userId);
+
     // Send notifications for lead changes
     if (updateDto.leadId && updateDto.leadId !== existingProject.lead?.id && updateDto.leadId !== userId) {
       await this.notificationService.createInternal(tenantId, {
@@ -381,8 +389,8 @@ export class ProjectService {
           projectId: updatedProject.id,
           projectName: updatedProject.name,
           projectIdentifier: updatedProject.identifier,
-          assignedBy: userId,
-          message: `You have been assigned as lead for project "${updatedProject.name}"`,
+          actor,
+          message: `${actor.displayName} assigned you as lead for project "${updatedProject.name}"`,
         },
       });
     }
@@ -400,8 +408,8 @@ export class ProjectService {
           projectId: updatedProject.id,
           projectName: updatedProject.name,
           projectIdentifier: updatedProject.identifier,
-          assignedBy: userId,
-          message: `You have been assigned to project "${updatedProject.name}"`,
+          actor,
+          message: `${actor.displayName} assigned you to project "${updatedProject.name}"`,
         });
         this.logger.log(`Sent project assignment notifications to ${newAssigneeIds.length} new assignee(s)`);
 
@@ -411,7 +419,7 @@ export class ProjectService {
             projectId: updatedProject.id,
             userId: newAssigneeId,
             role: 'assignee',
-            addedBy: userId,
+            actor,
             timestamp: new Date().toISOString(),
           });
         }
@@ -423,7 +431,7 @@ export class ProjectService {
           this.wsGateway.emitToProject(projectId, 'project:member-removed', {
             projectId: updatedProject.id,
             userId: removedAssigneeId,
-            removedBy: userId,
+            actor,
             timestamp: new Date().toISOString(),
           });
         }
@@ -431,14 +439,152 @@ export class ProjectService {
       }
     }
 
-    // Send general update notification to existing members if significant changes
-    const significantChanges: string[] = [];
-    if (updateDto.name && updateDto.name !== existingProject.name) significantChanges.push('name');
-    if (updateDto.statusId && updateDto.statusId !== existingProject.status?.id) significantChanges.push('status');
-    if (updateDto.priority && updateDto.priority !== existingProject.priority) significantChanges.push('priority');
-    if (updateDto.startDate || updateDto.endDate) significantChanges.push('dates');
+    // Track ALL field changes with old/new values
+    const changes: string[] = [];
+    const changeDetails: Record<string, { from: any; to: any }> = {};
 
-    if (significantChanges.length > 0) {
+    // Track icon change
+    if (updateDto.icon !== undefined && updateDto.icon !== existingProject.icon) {
+      changes.push('icon');
+      changeDetails.icon = { from: existingProject.icon, to: updateDto.icon };
+    }
+
+    // Track name change
+    if (updateDto.name && updateDto.name !== existingProject.name) {
+      changes.push('name');
+      changeDetails.name = { from: existingProject.name, to: updateDto.name };
+    }
+
+    // Track identifier change
+    if (updateDto.identifier && updateDto.identifier !== existingProject.identifier) {
+      changes.push('identifier');
+      changeDetails.identifier = { from: existingProject.identifier, to: updateDto.identifier };
+    }
+
+    // Track status change
+    if (updateDto.statusId && updateDto.statusId !== existingProject.status?.id) {
+      changes.push('status');
+      // Fetch new status name
+      const [newStatus] = await this.db
+        .select({ name: projectStatuses.name })
+        .from(projectStatuses)
+        .where(eq(projectStatuses.id, updateDto.statusId))
+        .limit(1);
+      changeDetails.status = {
+        from: existingProject.status?.name || null,
+        to: newStatus?.name || updateDto.statusId,
+      };
+    }
+
+    // Track priority change
+    if (updateDto.priority && updateDto.priority !== existingProject.priority) {
+      changes.push('priority');
+      changeDetails.priority = { from: existingProject.priority, to: updateDto.priority };
+    }
+
+    // Track budget change
+    if (updateDto.budget !== undefined && updateDto.budget !== existingProject.budget) {
+      changes.push('budget');
+      changeDetails.budget = { from: existingProject.budget, to: updateDto.budget };
+    }
+
+    // Track shortSummary change
+    if (updateDto.shortSummary !== undefined && updateDto.shortSummary !== existingProject.shortSummary) {
+      changes.push('shortSummary');
+      changeDetails.shortSummary = { from: existingProject.shortSummary, to: updateDto.shortSummary };
+    }
+
+    // Track description change
+    if (updateDto.description !== undefined && updateDto.description !== existingProject.description) {
+      changes.push('description');
+      changeDetails.description = { from: existingProject.description, to: updateDto.description };
+    }
+
+    // Track startDate change
+    if (updateDto.startDate !== undefined && updateDto.startDate !== existingProject.startDate) {
+      changes.push('startDate');
+      changeDetails.startDate = { from: existingProject.startDate, to: updateDto.startDate };
+    }
+
+    // Track endDate change
+    if (updateDto.endDate !== undefined && updateDto.endDate !== existingProject.endDate) {
+      changes.push('endDate');
+      changeDetails.endDate = { from: existingProject.endDate, to: updateDto.endDate };
+    }
+
+    // Track teamId change
+    if (updateDto.teamId !== undefined && updateDto.teamId !== existingProject.team?.id) {
+      changes.push('team');
+      // Fetch new team name if teamId is provided (not null)
+      let newTeamName: string | null = null;
+      if (updateDto.teamId) {
+        const [newTeam] = await this.db
+          .select({ name: teams.name })
+          .from(teams)
+          .where(eq(teams.id, updateDto.teamId))
+          .limit(1);
+        newTeamName = newTeam?.name || updateDto.teamId;
+      }
+      changeDetails.team = {
+        from: existingProject.team?.name || null,
+        to: newTeamName,
+      };
+    }
+
+    // Track leadId change (already handled with notifications above, but track for completeness)
+    if (updateDto.leadId !== undefined && updateDto.leadId !== existingProject.lead?.id) {
+      changes.push('lead');
+      // Fetch new lead displayName if leadId is provided (not null)
+      let newLeadName: string | null = null;
+      if (updateDto.leadId) {
+        const [newLead] = await this.db
+          .select({ displayName: users.displayName })
+          .from(users)
+          .where(eq(users.id, updateDto.leadId))
+          .limit(1);
+        newLeadName = newLead?.displayName || updateDto.leadId;
+      }
+      changeDetails.lead = {
+        from: existingProject.lead?.displayName || null,
+        to: newLeadName,
+      };
+    }
+
+    // Track assignees change (already handled with member-added/removed events, but track for completeness)
+    if (updateDto.assignees) {
+      const existingAssigneeIds = existingProject.assignees?.map((a) => a.id) || [];
+      const newAssigneeIds = updateDto.assignees;
+      const assigneesChanged =
+        JSON.stringify([...existingAssigneeIds].sort()) !== JSON.stringify([...newAssigneeIds].sort());
+
+      if (assigneesChanged) {
+        changes.push('assignees');
+        changeDetails.assignees = {
+          from: existingAssigneeIds,
+          to: newAssigneeIds,
+        };
+      }
+    }
+
+    // Track label changes (if labelIds was provided, labels were synced)
+    if (labelIds !== undefined) {
+      const existingLabelIds = existingProject.activeLabels?.map((l) => l.id) || [];
+      const labelsChanged = JSON.stringify([...existingLabelIds].sort()) !== JSON.stringify([...labelIds].sort());
+
+      if (labelsChanged) {
+        changes.push('labels');
+        changeDetails.labels = {
+          from: existingLabelIds,
+          to: labelIds,
+        };
+      }
+    }
+
+    // Send notification and emit WebSocket event if ANY changes occurred
+    if (changes.length > 0) {
+      // Generate contextual message describing the changes
+      const message = this.generateProjectUpdateMessage(actor.displayName, updatedProject.name, changes, changeDetails);
+
       const allMemberIds = [existingProject.lead?.id, ...(existingProject.assignees?.map((a) => a.id) || [])].filter(
         (id): id is string => !!id && id !== userId,
       );
@@ -448,30 +594,28 @@ export class ProjectService {
           projectId: updatedProject.id,
           projectName: updatedProject.name,
           projectIdentifier: updatedProject.identifier,
-          changes: significantChanges,
-          updatedBy: userId,
-          message: `Project "${updatedProject.name}" has been updated`,
+          changes,
+          changeDetails,
+          actor,
+          message,
+          timestamp: new Date().toISOString(),
         });
         this.logger.log(`Sent project update notifications to ${allMemberIds.length} member(s)`);
       }
 
-      // Emit WebSocket event for project updates
-      this.wsGateway.emitToProject(projectId, 'project:updated', {
-        projectId: updatedProject.id,
-        changes: significantChanges,
-        updatedBy: userId,
-        timestamp: new Date().toISOString(),
-      });
-
-      // Emit specific status change event if status changed
-      if (updateDto.statusId && updateDto.statusId !== existingProject.status?.id) {
-        this.wsGateway.emitToProject(projectId, 'project:status-changed', {
+      // Emit WebSocket event for project updates with full change tracking
+      try {
+        this.logger.log(`[WebSocket] Emitting project:updated to room project:${projectId}`);
+        this.wsGateway.emitToProject(projectId, 'project:updated', {
           projectId: updatedProject.id,
-          oldStatus: existingProject.status?.name || null,
-          newStatus: updatedProject.statusId,
-          updatedBy: userId,
+          changes,
+          changeDetails,
+          actor,
           timestamp: new Date().toISOString(),
         });
+        this.logger.log(`[WebSocket] Successfully emitted project:updated with changes: ${changes.join(', ')}`);
+      } catch (error) {
+        this.logger.error(`[WebSocket] Failed to emit project:updated: ${error.message}`);
       }
     }
 
@@ -627,6 +771,106 @@ export class ProjectService {
       .limit(1);
 
     return defaultStatus?.id || null;
+  }
+
+  /**
+   * Generate contextual message for project update notification
+   * Example: "John Doe updated project 'Website' - changed status to Completed, priority to high, and budget to $15,000"
+   */
+  private generateProjectUpdateMessage(
+    actorName: string,
+    projectName: string,
+    changes: string[],
+    changeDetails: Record<string, { from: any; to: any }>,
+  ): string {
+    const changeParts: string[] = [];
+
+    changes.forEach((field) => {
+      const detail = changeDetails[field];
+      if (!detail) return;
+
+      switch (field) {
+        case 'status':
+          changeParts.push(`status to ${detail.to}`);
+          break;
+        case 'priority':
+          changeParts.push(`priority to ${detail.to}`);
+          break;
+        case 'budget':
+          if (detail.to !== null) {
+            changeParts.push(`budget to $${detail.to.toLocaleString()}`);
+          } else {
+            changeParts.push('removed budget');
+          }
+          break;
+        case 'name':
+          changeParts.push(`name to "${detail.to}"`);
+          break;
+        case 'startDate':
+          changeParts.push(`start date to ${detail.to}`);
+          break;
+        case 'endDate':
+          changeParts.push(`end date to ${detail.to}`);
+          break;
+        case 'description':
+          changeParts.push('description');
+          break;
+        case 'shortSummary':
+          changeParts.push('summary');
+          break;
+        case 'icon':
+          changeParts.push('icon');
+          break;
+        case 'identifier':
+          changeParts.push(`identifier to ${detail.to}`);
+          break;
+        case 'team':
+          changeParts.push(`team to ${detail.to}`);
+          break;
+        case 'lead':
+          changeParts.push(`lead to ${detail.to}`);
+          break;
+        case 'assignees':
+          const addedCount = (detail.to as string[]).filter((id) => !(detail.from as string[]).includes(id)).length;
+          const removedCount = (detail.from as string[]).filter((id) => !(detail.to as string[]).includes(id)).length;
+          if (addedCount > 0 && removedCount > 0) {
+            changeParts.push(`team members (${addedCount} added, ${removedCount} removed)`);
+          } else if (addedCount > 0) {
+            changeParts.push(`${addedCount} team member${addedCount > 1 ? 's' : ''}`);
+          } else if (removedCount > 0) {
+            changeParts.push(`removed ${removedCount} team member${removedCount > 1 ? 's' : ''}`);
+          }
+          break;
+        case 'labels':
+          const labelsAdded = (detail.to as string[]).filter((id) => !(detail.from as string[]).includes(id)).length;
+          const labelsRemoved = (detail.from as string[]).filter((id) => !(detail.to as string[]).includes(id)).length;
+          if (labelsAdded > 0 && labelsRemoved > 0) {
+            changeParts.push(`labels (${labelsAdded} added, ${labelsRemoved} removed)`);
+          } else if (labelsAdded > 0) {
+            changeParts.push(`${labelsAdded} label${labelsAdded > 1 ? 's' : ''}`);
+          } else if (labelsRemoved > 0) {
+            changeParts.push(`removed ${labelsRemoved} label${labelsRemoved > 1 ? 's' : ''}`);
+          }
+          break;
+        default:
+          changeParts.push(field);
+      }
+    });
+
+    if (changeParts.length === 0) {
+      return `${actorName} updated project "${projectName}"`;
+    }
+
+    if (changeParts.length === 1) {
+      return `${actorName} updated project "${projectName}" - changed ${changeParts[0]}`;
+    }
+
+    if (changeParts.length === 2) {
+      return `${actorName} updated project "${projectName}" - changed ${changeParts[0]} and ${changeParts[1]}`;
+    }
+
+    const lastChange = changeParts.pop();
+    return `${actorName} updated project "${projectName}" - changed ${changeParts.join(', ')}, and ${lastChange}`;
   }
 
   /**

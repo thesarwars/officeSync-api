@@ -91,7 +91,13 @@ export class ReminderProcessor extends WorkerHost {
         triggerAt: reminder.triggerAt.toISOString(),
       };
 
-      this.wsGateway.emitToUser(userId, 'reminder:triggered', reminderEvent);
+      try {
+        this.logger.log(`[WebSocket] Emitting reminder:triggered to user:${userId}`);
+        this.wsGateway.emitToUser(userId, 'reminder:triggered', reminderEvent);
+        this.logger.log(`[WebSocket] Successfully emitted reminder:triggered`);
+      } catch (error) {
+        this.logger.error(`[WebSocket] Failed to emit reminder:triggered: ${error.message}`);
+      }
 
       // Update reminder status to completed
       await this.db
