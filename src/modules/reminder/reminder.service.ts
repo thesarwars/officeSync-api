@@ -3,7 +3,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { Logger } from 'nestjs-pino';
 import { Client } from '@microsoft/microsoft-graph-client';
-import { eq, and, isNull, lte } from 'drizzle-orm';
+import { eq, and, isNull, lte, inArray } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { reminders, users } from '../../schema';
@@ -33,7 +33,12 @@ export class ReminderService {
   /**
    * Create follow-up reminder for email
    */
-  async createFollowUpReminder(userId: string, tenantId: string, dto: CreateFollowUpReminderDto): Promise<ReminderDto> {
+  async createFollowUpReminder(
+    userId: string,
+    tenantId: string,
+    dto: CreateFollowUpReminderDto,
+    conversationId?: string,
+  ): Promise<ReminderDto> {
     const triggerAt = this.parseReminderString(dto.reminderAfter);
 
     const [reminder] = await this.db
@@ -46,8 +51,9 @@ export class ReminderService {
         targetId: dto.targetId,
         triggerAt,
         ruleText: dto.reminderAfter,
-        body: dto.body,
-        note: dto.note,
+        title: dto.title || 'Email followup',
+        note: dto.note || '',
+        conversationId: conversationId || null,
         status: ReminderStatus.SCHEDULED,
       })
       .returning();
@@ -71,8 +77,8 @@ export class ReminderService {
         userId,
         type: ReminderType.GENERAL,
         triggerAt,
-        body: dto.body,
-        note: dto.note,
+        title: dto.title,
+        note: dto.note || '',
         status: ReminderStatus.SCHEDULED,
       })
       .returning();
@@ -91,7 +97,9 @@ export class ReminderService {
     tenantId: string,
     messageId: string,
     reminderAfter: string,
+    title?: string,
     note?: string,
+    conversationId?: string,
   ): Promise<ReminderDto> {
     const triggerAt = this.parseReminderString(reminderAfter);
 
@@ -105,7 +113,9 @@ export class ReminderService {
         targetId: messageId,
         triggerAt,
         ruleText: reminderAfter,
-        note,
+        title: title || 'Email followup',
+        note: note || '',
+        conversationId: conversationId || null,
         status: ReminderStatus.SCHEDULED,
       })
       .returning();
@@ -185,7 +195,7 @@ export class ReminderService {
     reminderId: string,
     userId: string,
     tenantId: string,
-    updates: { triggerAt?: Date; body?: string; note?: string },
+    updates: { triggerAt?: Date; title?: string; note?: string },
   ): Promise<ReminderDto> {
     // Verify reminder exists and belongs to user
     await this.getReminderById(reminderId, userId, tenantId);
@@ -298,52 +308,180 @@ export class ReminderService {
   }
 
   /**
-   * Check if email has received replies
+   * Batch fetch reminders by messageIds
+   * Returns a map of messageId -> reminder
    */
-  async checkForReplies(reminder: any): Promise<{ hasReply: boolean; replyInfo?: any }> {
-    const graphClient = await this.getGraphClient(reminder.userId);
+  async findRemindersByMessageIds(userId: string, messageIds: string[]): Promise<Map<string, any>> {
+    if (!messageIds || messageIds.length === 0) {
+      return new Map();
+    }
+
+    const remindersList = await this.db.query.reminders.findMany({
+      where: and(
+        eq(reminders.userId, userId),
+        eq(reminders.targetType, 'message'),
+        inArray(reminders.targetId, messageIds),
+        isNull(reminders.deletedAt),
+      ),
+    });
+
+    // Create map with latest reminder for each messageId
+    const remindersMap = new Map<string, any>();
+    remindersList.forEach((reminder) => {
+      if (!reminder.targetId) return;
+      const existingReminder = remindersMap.get(reminder.targetId);
+      if (!existingReminder || reminder.createdAt > existingReminder.createdAt) {
+        remindersMap.set(reminder.targetId, reminder);
+      }
+    });
+
+    return remindersMap;
+  }
+
+  /**
+   * Batch fetch reminders by conversationIds
+   * Returns a map of conversationId -> reminder
+   */
+  async findRemindersByConversationIds(userId: string, conversationIds: string[]): Promise<Map<string, any>> {
+    if (!conversationIds || conversationIds.length === 0) {
+      return new Map();
+    }
+
+    const remindersList = await this.db.query.reminders.findMany({
+      where: and(
+        eq(reminders.userId, userId),
+        inArray(reminders.conversationId, conversationIds),
+        isNull(reminders.deletedAt),
+      ),
+    });
+
+    // Create map with latest reminder for each conversationId
+    const remindersMap = new Map<string, any>();
+    remindersList.forEach((reminder) => {
+      if (!reminder.conversationId) return;
+      const existingReminder = remindersMap.get(reminder.conversationId);
+      if (!existingReminder || reminder.createdAt > existingReminder.createdAt) {
+        remindersMap.set(reminder.conversationId, reminder);
+      }
+    });
+
+    return remindersMap;
+  }
+
+  /**
+   * Check if conversation has received replies from others after a specific date
+   * @param userId - User ID
+   * @param conversationId - Conversation ID to check
+   * @param afterDate - Only check for messages received after this date
+   * @returns Object with hasReply flag and reply info if found
+   */
+  async checkConversationForReplies(
+    userId: string,
+    conversationId: string,
+    afterDate: Date,
+  ): Promise<{ hasReply: boolean; replyInfo?: any }> {
+    const graphClient = await this.getGraphClient(userId);
 
     try {
-      if (reminder.targetType === 'conversation') {
-        // Get conversation details and check for new messages
-        const messages = await graphClient
-          .api(`/me/messages`)
-          .filter(
-            `conversationId eq '${reminder.targetId}' and receivedDateTime ge ${reminder.createdAt.toISOString()}`,
-          )
-          .select('id,from,receivedDateTime,subject')
-          .get();
+      const encodedConvId = encodeURIComponent(conversationId);
+      const afterDateIso = afterDate.toISOString();
 
-        // Get user's email to filter out their own messages
-        const userEmail = await this.getUserEmail(reminder.userId);
-        const replies = messages.value.filter((msg: any) => msg.from.emailAddress.address !== userEmail);
+      // Get messages in conversation received after the specified date
+      const messages = await graphClient
+        .api(`/me/messages`)
+        .filter(`conversationId eq '${encodedConvId}' and receivedDateTime ge ${afterDateIso}`)
+        .select('id,from,receivedDateTime,subject')
+        .orderby('receivedDateTime desc')
+        .top(10)
+        .get();
 
-        if (replies.length > 0) {
-          return { hasReply: true, replyInfo: replies[0] };
-        }
-      } else if (reminder.targetType === 'message') {
-        // Get message and check its conversation for replies
-        const message = await graphClient.api(`/me/messages/${reminder.targetId}`).select('conversationId').get();
+      if (!messages.value || messages.value.length === 0) {
+        return { hasReply: false };
+      }
 
-        const messages = await graphClient
-          .api(`/me/messages`)
-          .filter(
-            `conversationId eq '${message.conversationId}' and receivedDateTime ge ${reminder.createdAt.toISOString()}`,
-          )
-          .select('id,from,receivedDateTime,subject')
-          .get();
+      // Get user's email to filter out their own messages
+      const userEmail = await this.getUserEmail(userId);
 
-        const userEmail = await this.getUserEmail(reminder.userId);
-        const replies = messages.value.filter((msg: any) => msg.from.emailAddress.address !== userEmail);
+      // Filter for replies from others (not from the user)
+      const replies = messages.value.filter((msg: any) => {
+        const senderEmail = msg.from?.emailAddress?.address;
+        return senderEmail && senderEmail.toLowerCase() !== userEmail.toLowerCase();
+      });
 
-        if (replies.length > 0) {
-          return { hasReply: true, replyInfo: replies[0] };
-        }
+      if (replies.length > 0) {
+        return {
+          hasReply: true,
+          replyInfo: {
+            from: replies[0].from?.emailAddress?.address,
+            receivedAt: replies[0].receivedDateTime,
+            subject: replies[0].subject,
+          },
+        };
       }
 
       return { hasReply: false };
     } catch (error) {
-      this.logger.error('Failed to check for replies', error);
+      this.logger.error(`Failed to check conversation ${conversationId} for replies`, error);
+      return { hasReply: false };
+    }
+  }
+
+  /**
+   * Check if email has received replies and auto-skip reminder if found
+   * @param reminder - Reminder object to check
+   * @returns Object with hasReply flag and updated reminder status
+   */
+  async checkForRepliesAndAutoSkip(reminder: any): Promise<{ hasReply: boolean; replyInfo?: any }> {
+    try {
+      // Only check if reminder is still scheduled
+      if (reminder.status !== ReminderStatus.SCHEDULED) {
+        return { hasReply: false };
+      }
+
+      // Get conversationId based on targetType
+      let conversationId = reminder.conversationId;
+
+      // If conversationId is not stored, try to fetch it
+      if (!conversationId && reminder.targetType === 'message' && reminder.targetId) {
+        try {
+          const graphClient = await this.getGraphClient(reminder.userId);
+          const message = await graphClient.api(`/me/messages/${reminder.targetId}`).select('conversationId').get();
+          conversationId = message.conversationId;
+        } catch (error) {
+          this.logger.warn(`Failed to fetch conversationId for message ${reminder.targetId}`, error);
+          return { hasReply: false };
+        }
+      }
+
+      if (!conversationId) {
+        this.logger.warn(`No conversationId available for reminder ${reminder.id}`);
+        return { hasReply: false };
+      }
+
+      // Check for replies after the reminder was created
+      const result = await this.checkConversationForReplies(reminder.userId, conversationId, reminder.createdAt);
+
+      // If reply found, auto-skip the reminder
+      if (result.hasReply) {
+        const replyFrom = result.replyInfo?.from || 'recipient';
+        const skipNote = `Email already received a reply from ${replyFrom}. Auto-skipped.`;
+
+        await this.db
+          .update(reminders)
+          .set({
+            status: ReminderStatus.SKIPPED,
+            note: reminder.note ? `${reminder.note}\n\n${skipNote}` : skipNote,
+            statusChangedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(reminders.id, reminder.id));
+
+        this.logger.log(`Auto-skipped reminder ${reminder.id} - email already received reply`);
+      }
+
+      return result;
+    } catch (error) {
+      this.logger.error(`Failed to check for replies and auto-skip for reminder ${reminder.id}`, error);
       return { hasReply: false };
     }
   }
@@ -543,8 +681,9 @@ export class ReminderService {
       targetId: reminder.targetId,
       triggerAt: reminder.triggerAt,
       ruleText: reminder.ruleText,
-      body: reminder.body || this.formatReminderType(reminder.type),
-      note: reminder.note,
+      title: reminder.title || this.formatReminderType(reminder.type),
+      note: reminder.note || '',
+      conversationId: reminder.conversationId,
       status: reminder.status as ReminderStatus,
       statusChangedAt: reminder.statusChangedAt,
       createdAt: reminder.createdAt,

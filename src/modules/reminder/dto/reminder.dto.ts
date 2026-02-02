@@ -53,11 +53,11 @@ export class CreateFollowUpReminderDto {
   reminderAfter: string;
 
   @ApiPropertyOptional({
-    description: 'Optional body text for the reminder',
+    description: 'Optional title for the reminder',
   })
   @IsOptional()
   @IsString()
-  body?: string;
+  title?: string;
 
   @ApiPropertyOptional({
     description: 'Optional notes for the reminder',
@@ -79,10 +79,10 @@ export class CreateGeneralReminderDto {
   triggerAt: string;
 
   @ApiProperty({
-    description: 'Reminder body/description',
+    description: 'Reminder title',
   })
   @IsString()
-  body: string;
+  title: string;
 
   @ApiPropertyOptional({
     description: 'Optional notes for the reminder',
@@ -120,11 +120,14 @@ export class ReminderDto {
   @ApiPropertyOptional()
   ruleText?: string;
 
-  @ApiPropertyOptional()
-  body?: string;
+  @ApiProperty()
+  title: string;
+
+  @ApiProperty()
+  note: string;
 
   @ApiPropertyOptional()
-  note?: string;
+  conversationId?: string;
 
   @ApiProperty({ enum: ReminderStatus })
   status: ReminderStatus;
@@ -175,11 +178,11 @@ export class UpdateReminderDto {
   triggerAt?: string;
 
   @ApiPropertyOptional({
-    description: 'Updated body/description',
+    description: 'Updated title',
   })
   @IsOptional()
   @IsString()
-  body?: string;
+  title?: string;
 
   @ApiPropertyOptional({
     description: 'Updated notes',

@@ -113,7 +113,7 @@ export class ReminderController {
   @Patch(':id')
   @ApiOperation({
     summary: 'Update reminder',
-    description: 'Update the trigger time, body, or notes of an existing reminder',
+    description: 'Update the trigger time, title, or notes of an existing reminder',
   })
   @ApiParam({
     name: 'id',
@@ -143,8 +143,8 @@ export class ReminderController {
     if (dto.triggerAt) {
       updates.triggerAt = new Date(dto.triggerAt);
     }
-    if (dto.body !== undefined) {
-      updates.body = dto.body;
+    if (dto.title !== undefined) {
+      updates.title = dto.title;
     }
     if (dto.note !== undefined) {
       updates.note = dto.note;

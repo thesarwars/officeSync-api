@@ -37,16 +37,13 @@ export class EmailWebhookHandler {
 
       this.logger.log(`Found ${pendingReminders.length} pending reminders for conversation`);
 
-      // 3. If reminders found, check and update them
+      // 3. If reminders found, check and auto-skip them
       for (const reminder of pendingReminders) {
-        const { hasReply, replyInfo } = await this.reminderService.checkForReplies(reminder);
+        const { hasReply, replyInfo } = await this.reminderService.checkForRepliesAndAutoSkip(reminder);
 
         if (hasReply) {
-          await this.reminderService.markAsCompleted(
-            reminder.id,
-            `Reply received from ${replyInfo.from.emailAddress.address} on ${new Date().toISOString()}`,
-          );
-          this.logger.log(`Reminder ${reminder.id} auto-completed - reply received`);
+          const replyFrom = replyInfo?.from || 'recipient';
+          this.logger.log(`Reminder ${reminder.id} auto-skipped - reply received from ${replyFrom}`);
         }
       }
 

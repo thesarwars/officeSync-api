@@ -9,6 +9,7 @@ import { NotificationService } from '../../notification/notification.service';
 import { NotificationType } from '../../notification/enums/notification-type.enum';
 import { AppWebSocketGateway } from '../../websocket/websocket.gateway';
 import { ReminderEventDto } from '../../websocket/dto/websocket-event.dto';
+import { ReminderService } from '../reminder.service';
 
 /**
  * Reminder job data interface
@@ -32,6 +33,7 @@ export class ReminderProcessor extends WorkerHost {
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     private readonly notificationService: NotificationService,
     private readonly wsGateway: AppWebSocketGateway,
+    private readonly reminderService: ReminderService,
   ) {
     super();
   }
@@ -63,19 +65,70 @@ export class ReminderProcessor extends WorkerHost {
         return;
       }
 
-      // Create notification
+      // Check for replies before triggering (final check)
+      const replyCheck = await this.reminderService.checkForRepliesAndAutoSkip(reminder);
+
+      if (replyCheck.hasReply) {
+        // Email got a reply - send notification about reply received
+        const replyFrom = replyCheck.replyInfo?.from || 'recipient';
+        await this.notificationService.createInternal(tenantId, {
+          userId,
+          type: NotificationType.REMINDER,
+          payload: {
+            reminderId: reminder.id,
+            reminderType: reminder.type,
+            title: reminder.title,
+            note: reminder.note,
+            targetType: reminder.targetType,
+            targetId: reminder.targetId,
+            conversationId: reminder.conversationId,
+            status: 'skipped',
+            hasReply: true,
+            replyFrom,
+            message: `Good news! Your email "${reminder.title}" already received a reply from ${replyFrom}.`,
+          },
+        });
+
+        // Emit WebSocket event
+        const reminderEvent: ReminderEventDto = {
+          id: reminder.id,
+          userId: reminder.userId,
+          type: reminder.type,
+          title: reminder.title || '',
+          note: reminder.note || undefined,
+          conversationId: reminder.conversationId || undefined,
+          targetType: reminder.targetType || undefined,
+          targetId: reminder.targetId || undefined,
+          triggerAt: reminder.triggerAt.toISOString(),
+        };
+
+        try {
+          this.logger.log(`[WebSocket] Emitting reminder:reply-received to user:${userId}`);
+          this.wsGateway.emitToUser(userId, 'reminder:reply-received', reminderEvent);
+        } catch (error) {
+          this.logger.error(`[WebSocket] Failed to emit reminder:reply-received: ${error.message}`);
+        }
+
+        this.logger.log(`Reminder ${reminderId} auto-skipped - email already received reply`);
+        return;
+      }
+
+      // No reply - send reminder notification
+      const timePeriod = this.calculateTimePeriod(reminder.createdAt, new Date());
       await this.notificationService.createInternal(tenantId, {
         userId,
         type: NotificationType.REMINDER,
         payload: {
           reminderId: reminder.id,
           reminderType: reminder.type,
-          body: reminder.body,
+          title: reminder.title,
           note: reminder.note,
           targetType: reminder.targetType,
           targetId: reminder.targetId,
+          conversationId: reminder.conversationId,
           triggerAt: reminder.triggerAt.toISOString(),
-          message: reminder.body || 'You have a reminder',
+          hasReply: false,
+          message: `Reminder: Your email "${reminder.title || reminder.note}" hasn't received a reply in the past ${timePeriod}.`,
         },
       });
 
@@ -84,8 +137,9 @@ export class ReminderProcessor extends WorkerHost {
         id: reminder.id,
         userId: reminder.userId,
         type: reminder.type,
-        body: reminder.body || '',
+        title: reminder.title || '',
         note: reminder.note || undefined,
+        conversationId: reminder.conversationId || undefined,
         targetType: reminder.targetType || undefined,
         targetId: reminder.targetId || undefined,
         triggerAt: reminder.triggerAt.toISOString(),
@@ -141,5 +195,25 @@ export class ReminderProcessor extends WorkerHost {
   onActive(job: Job<ReminderJobData>) {
     const { reminderId } = job.data;
     this.logger.log(`Reminder job started: ${job.id} (Reminder: ${reminderId}, Attempt: ${job.attemptsMade + 1})`);
+  }
+
+  /**
+   * Calculate human-readable time period between two dates
+   */
+  private calculateTimePeriod(startDate: Date, endDate: Date): string {
+    const diffMs = endDate.getTime() - startDate.getTime();
+    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
+    const diffMinutes = Math.floor(diffMs / (1000 * 60));
+
+    if (diffDays > 0) {
+      return `${diffDays} day${diffDays > 1 ? 's' : ''}`;
+    } else if (diffHours > 0) {
+      return `${diffHours} hour${diffHours > 1 ? 's' : ''}`;
+    } else if (diffMinutes > 0) {
+      return `${diffMinutes} minute${diffMinutes > 1 ? 's' : ''}`;
+    } else {
+      return 'a few moments';
+    }
   }
 }

@@ -82,11 +82,15 @@ export class ReminderEventDto {
   type: string;
 
   @IsString()
-  body: string;
+  title: string;
 
   @IsOptional()
   @IsString()
   note?: string;
+
+  @IsOptional()
+  @IsString()
+  conversationId?: string;
 
   @IsOptional()
   @IsString()

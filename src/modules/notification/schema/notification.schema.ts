@@ -69,8 +69,9 @@ export const reminders = pgTable('reminders', {
   targetId: text('target_id'),
   triggerAt: timestamp('trigger_at', { withTimezone: true }).notNull(),
   ruleText: text('rule_text'),
-  body: text('body'),
+  title: text('title'),
   note: text('note'),
+  conversationId: text('conversation_id'), // Email conversation ID when reminder is set from email (targetType is not null)
   status: reminderStatusEnum('status').notNull().default('scheduled'),
   statusChangedAt: timestamp('status_changed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

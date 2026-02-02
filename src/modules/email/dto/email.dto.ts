@@ -79,6 +79,20 @@ export class SetFollowUpDto {
   @IsOptional()
   @IsString()
   dueDateString?: string; // e.g. "3 days"
+
+  @ApiPropertyOptional({
+    description: 'Optional title for the reminder (defaults to "Email followup")',
+  })
+  @IsOptional()
+  @IsString()
+  title?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional note for the reminder (defaults to email subject)',
+  })
+  @IsOptional()
+  @IsString()
+  note?: string;
 }
 
 /**
@@ -176,6 +190,18 @@ export class EmailMessageDto {
     flagStatus: string;
     dueDateTime?: Date;
   };
+
+  @ApiPropertyOptional({
+    description: 'Follow-up reminder associated with this message, if any',
+  })
+  reminder?: {
+    id: string;
+    title: string;
+    note: string;
+    triggerAt: Date;
+    status: string;
+    statusChangedAt?: Date;
+  };
 }
 
 /**
@@ -202,6 +228,18 @@ export class EmailConversationDto {
 
   @ApiProperty()
   preview: string;
+
+  @ApiPropertyOptional({
+    description: 'Follow-up reminder associated with this conversation, if any',
+  })
+  reminder?: {
+    id: string;
+    title: string;
+    note: string;
+    triggerAt: Date;
+    status: string;
+    statusChangedAt?: Date;
+  };
 }
 
 /**

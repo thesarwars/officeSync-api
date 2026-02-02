@@ -128,6 +128,9 @@ export class EmailService {
 
       const messages: EmailMessageDto[] = (response.value || []).map((msg: any) => this.mapGraphMessageToDto(msg));
 
+      // Attach reminders to messages
+      await this.attachRemindersToMessages(userId, messages);
+
       return {
         messages,
         totalCount: response['@odata.count'] || messages.length,
@@ -168,6 +171,9 @@ export class EmailService {
           // Don't throw - message was retrieved successfully
         }
       }
+
+      // Attach reminder to message
+      await this.attachRemindersToMessages(userId, [dto]);
 
       return dto;
     } catch (error) {
@@ -224,7 +230,7 @@ export class EmailService {
       // Extract unique senders
       const uniqueSenders = [...new Set(messages.map((msg) => msg.from.email))];
 
-      return {
+      const conversation: EmailConversationDto = {
         id: conversationId,
         topic: messages[0].subject,
         messages,
@@ -233,6 +239,11 @@ export class EmailService {
         uniqueSenders,
         preview: messages[0].bodyPreview,
       };
+
+      // Attach reminder to conversation
+      await this.attachReminderToConversation(userId, conversation);
+
+      return conversation;
     } catch (error) {
       this.logger.error('Failed to get conversation', error.stack);
       throw new NotFoundException('Conversation not found');
@@ -385,7 +396,15 @@ export class EmailService {
       // Step 5: Set follow-up reminder if requested
       if (emailDto.followUpReminder) {
         try {
-          await this.setFollowUp(userId, tenantId, draft.id, emailDto.followUpReminder);
+          // Pass conversationId and subject to avoid unnecessary API call
+          await this.setFollowUp(
+            userId,
+            tenantId,
+            draft.id,
+            emailDto.followUpReminder,
+            dto.conversationId,
+            dto.subject,
+          );
         } catch (error) {
           this.logger.error('Failed to set follow-up after sending email', error);
           this.logger.debug(error);
@@ -553,20 +572,51 @@ export class EmailService {
   /**
    * Set follow-up reminder
    */
-  async setFollowUp(userId: string, tenantId: string, messageId: string, followUpDto: SetFollowUpDto): Promise<void> {
+  async setFollowUp(
+    userId: string,
+    tenantId: string,
+    messageId: string,
+    followUpDto: SetFollowUpDto,
+    conversationId?: string,
+    subject?: string,
+  ): Promise<void> {
     const graphClient = await this.getGraphClient(userId);
 
     try {
-      // TODO: Set a follow-up reminder internally using the reminder service
-      const reminderAfer = followUpDto.dueDateString || null;
-      if (!reminderAfer) {
+      const reminderAfter = followUpDto.dueDateString || null;
+      if (!reminderAfter) {
         throw new BadRequestException('Due date string is required for follow-up reminder');
       }
-      await this.reminderService.setFollowUpForExistingEmail(userId, tenantId, messageId, reminderAfer);
+
+      // Only fetch message details if conversationId or subject are not provided
+      let finalConversationId = conversationId;
+      let finalSubject = subject;
+
+      if (!finalConversationId || !finalSubject) {
+        const message = await graphClient.api(`/me/messages/${messageId}`).select('subject,conversationId').get();
+
+        finalConversationId = finalConversationId || message.conversationId;
+        finalSubject = finalSubject || message.subject;
+      }
+
+      // Use provided title or default to "Email followup"
+      // Use provided note or default to email subject
+      const title = followUpDto.title || 'Email followup';
+      const note = followUpDto.note || finalSubject || '';
+
+      await this.reminderService.setFollowUpForExistingEmail(
+        userId,
+        tenantId,
+        messageId,
+        reminderAfter,
+        title,
+        note,
+        finalConversationId,
+      );
 
       // Set flag on the email message in Outlook
       try {
-        const dueDateTime = this.reminderService.parseReminderString(reminderAfer);
+        const dueDateTime = this.reminderService.parseReminderString(reminderAfter);
 
         if (dueDateTime) {
           const isoDueDate =
@@ -725,6 +775,95 @@ export class EmailService {
     } catch (error) {
       this.logger.error(`Failed to link message to task`, error);
       throw error;
+    }
+  }
+
+  /**
+   * Attach reminders to messages
+   * Fetches reminders by messageId and conversationId, checks for replies, and attaches to messages
+   */
+  private async attachRemindersToMessages(userId: string, messages: EmailMessageDto[]): Promise<void> {
+    if (!messages || messages.length === 0) {
+      return;
+    }
+
+    try {
+      const messageIds = messages.map((m) => m.id);
+      const conversationIds = [...new Set(messages.map((m) => m.conversationId))];
+
+      // Fetch reminders by messageId and conversationId in parallel
+      const [messageReminders, conversationReminders] = await Promise.all([
+        this.reminderService.findRemindersByMessageIds(userId, messageIds),
+        this.reminderService.findRemindersByConversationIds(userId, conversationIds),
+      ]);
+
+      // Attach reminders to messages and check for replies
+      const checkPromises = messages.map(async (message) => {
+        // First check message-level reminder
+        let reminder = messageReminders.get(message.id);
+
+        // If no message-level reminder, check conversation-level
+        if (!reminder) {
+          reminder = conversationReminders.get(message.conversationId);
+        }
+
+        if (reminder) {
+          // Check for replies and auto-skip if needed (only for scheduled reminders)
+          if (reminder.status === 'scheduled') {
+            await this.reminderService.checkForRepliesAndAutoSkip(reminder);
+            // Reload reminder to get updated status
+            const updated = messageReminders.get(message.id) || conversationReminders.get(message.conversationId);
+            if (updated) {
+              reminder = updated;
+            }
+          }
+
+          // Attach reminder to message
+          message.reminder = {
+            id: reminder.id,
+            title: reminder.title,
+            note: reminder.note,
+            triggerAt: reminder.triggerAt,
+            status: reminder.status,
+            statusChangedAt: reminder.statusChangedAt,
+          };
+        }
+      });
+
+      await Promise.all(checkPromises);
+    } catch (error) {
+      this.logger.error('Failed to attach reminders to messages', error);
+      // Don't throw - reminders are supplementary data
+    }
+  }
+
+  /**
+   * Attach reminder to a single conversation
+   */
+  private async attachReminderToConversation(userId: string, conversation: EmailConversationDto): Promise<void> {
+    try {
+      const reminder = await this.reminderService.findRemindersByConversationIds(userId, [conversation.id]);
+      const conversationReminder = reminder.get(conversation.id);
+
+      if (conversationReminder) {
+        // Check for replies and auto-skip if needed (only for scheduled reminders)
+        if (conversationReminder.status === 'scheduled') {
+          await this.reminderService.checkForRepliesAndAutoSkip(conversationReminder);
+        }
+
+        // Attach reminder to conversation
+        conversation.reminder = {
+          id: conversationReminder.id,
+          title: conversationReminder.title,
+          note: conversationReminder.note,
+          triggerAt: conversationReminder.triggerAt,
+          status: conversationReminder.status,
+          statusChangedAt: conversationReminder.statusChangedAt,
+        };
+      }
+    } catch (error) {
+      this.logger.error(`Failed to attach reminder to conversation ${conversation.id}`, error);
+      // Don't throw - reminders are supplementary data
     }
   }
 
