@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { EmailController } from './email.controller';
 import { EmailService } from './email.service';
 import { DatabaseModule } from '../../core/db';
@@ -15,7 +15,7 @@ import { ReminderModule } from '../reminder/reminder.module';
  * - IntegrationModule: For Graph API access tokens
  */
 @Module({
-  imports: [DatabaseModule, IntegrationModule, TokenModule, ReminderModule],
+  imports: [DatabaseModule, forwardRef(() => IntegrationModule), TokenModule, ReminderModule],
   controllers: [EmailController],
   providers: [EmailService],
   exports: [EmailService],

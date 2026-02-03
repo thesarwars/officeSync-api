@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Query, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Query, Body, HttpCode, HttpStatus, Logger, Res } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { IntegrationService } from './integration.service';
 import { Public, CurrentUser, CurrentTenant } from '../../common/decorators';
@@ -25,6 +25,8 @@ import {
 @Controller('integrations')
 @ApiBearerAuth()
 export class IntegrationController {
+  private readonly logger = new Logger(IntegrationController.name);
+
   constructor(private readonly service: IntegrationService) {}
 
   /**
@@ -182,23 +184,27 @@ export class IntegrationController {
     status: 200,
     description: 'Webhook notification processed',
   })
-  handleWebhook(
+  async handleWebhook(
+    @Res() res: any,
     @Body() notification: GraphWebhookNotificationDto,
     @Query('validationToken') validationToken?: string,
-  ): string | void {
-    // Handle webhook validation
+  ): Promise<void> {
+    this.logger.log('[Controller] Webhook endpoint hit');
+
+    // Handle webhook validation - Microsoft expects plain text response
     if (validationToken) {
-      return validationToken;
+      this.logger.log(`[Controller] Validation request - returning token: ${validationToken}`);
+      res.status(HttpStatus.OK).type('text/plain').send(validationToken);
+      return;
     }
 
-    // Process notifications
-    // TODO: Implement notification processing logic
-    // This would typically involve:
-    // 1. Validating client state
-    // 2. Processing the notification
-    // 3. Updating local data based on changes
+    this.logger.log('[Controller] Processing webhook notification');
+    this.logger.debug(`[Controller] Notification payload: ${JSON.stringify(notification, null, 2)}`);
 
-    console.log('Received webhook notification:', notification);
-    return;
+    // Process notifications asynchronously
+    await this.service.processWebhookNotification(notification);
+
+    this.logger.log('[Controller] Webhook notification processing completed');
+    res.status(HttpStatus.OK).send();
   }
 }

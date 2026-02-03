@@ -4,7 +4,7 @@ import { DatabaseModule } from '../../core/db';
 import { ReminderService } from './reminder.service';
 import { ReminderController } from './reminder.controller';
 import { ReminderProcessor } from './jobs/reminder.processor';
-import { IntegrationModule } from '../integration/integration.module';
+import { TokenModule } from '../token/token.module';
 import { NotificationModule } from '../notification/notification.module';
 import { WebSocketModule } from '../websocket/websocket.module';
 import { QUEUE_NAMES } from '../../core/queue/queues';
@@ -16,7 +16,7 @@ import { QUEUE_NAMES } from '../../core/queue/queues';
 @Module({
   imports: [
     DatabaseModule,
-    IntegrationModule,
+    TokenModule,
     forwardRef(() => NotificationModule),
     forwardRef(() => WebSocketModule),
     BullModule.registerQueue({

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject, forwardRef } from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
 import { CalendarService } from '../../calendar/calendar.service';
 
@@ -9,6 +9,7 @@ import { CalendarService } from '../../calendar/calendar.service';
 @Injectable()
 export class CalendarWebhookHandler {
   constructor(
+    @Inject(forwardRef(() => CalendarService))
     private calendarService: CalendarService,
     private logger: Logger,
   ) {}

@@ -8,7 +8,7 @@ import { eq, and, isNull } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { CryptoUtil } from '../../common/utils/crypto.util';
-import { integrations, msSubscriptions } from '../../schema';
+import { integrations, msSubscriptions, users } from '../../schema';
 import {
   IntegrationType,
   IntegrationStatus,
@@ -17,8 +17,11 @@ import {
   OutlookIntegrationResponseDto,
   CreateGraphSubscriptionDto,
   GraphSubscriptionDto,
+  GraphWebhookNotificationDto,
 } from './dto/integration.dto';
 import { TokenService } from '../token/token.service';
+import { EmailWebhookHandler } from './handlers/email-webhook.handler';
+import { CalendarWebhookHandler } from './handlers/calendar-webhook.handler';
 
 /**
  * Integration Service
@@ -36,6 +39,8 @@ export class IntegrationService {
     @Inject(DRIZZLE_CLIENT) private db: Database,
     private configService: ConfigService,
     private tokenService: TokenService,
+    private emailWebhookHandler: EmailWebhookHandler,
+    private calendarWebhookHandler: CalendarWebhookHandler,
   ) {
     // Initialize MSAL client for integration
     this.redirectUri = this.configService.get<string>('MS_INTEGRATION_REDIRECT_URI')!;
@@ -401,7 +406,8 @@ export class IntegrationService {
         createdAt: msSubscription.createdAt,
       };
     } catch (error) {
-      this.logger.error('Failed to create Graph subscription', error);
+      this.logger.error('Failed to create Graph subscription');
+      this.logger.debug(error);
       throw new BadRequestException('Failed to create webhook subscription');
     }
   }
@@ -434,9 +440,9 @@ export class IntegrationService {
    */
   async createDefaultSubscriptions(userId: string, tenantId: string): Promise<void> {
     // Use backend URL for webhooks (Microsoft posts directly to backend)
-    const backendUrl = this.configService.get<string>('BACKEND_URL') || this.configService.get<string>('API_URL');
+    const backendUrl = this.configService.get<string>('API_URL');
     if (!backendUrl) {
-      this.logger.warn('BACKEND_URL not configured - skipping webhook subscriptions');
+      this.logger.warn('API_URL not configured - skipping webhook subscriptions');
       return;
     }
 
@@ -459,7 +465,8 @@ export class IntegrationService {
 
       this.logger.log(`Created default Graph subscriptions for user ${userId}`);
     } catch (error) {
-      this.logger.error('Failed to create default subscriptions', error);
+      this.logger.error('Failed to create default subscriptions');
+      this.logger.debug(error);
       // Don't throw - integration can still work without webhooks
     }
   }
@@ -526,5 +533,84 @@ export class IntegrationService {
       userId: subscription.userId,
       subscriptionId: subscription.subscriptionId,
     };
+  }
+
+  /**
+   * Process webhook notification from Microsoft Graph
+   * Routes to appropriate handler based on resource type
+   */
+  async processWebhookNotification(notification: GraphWebhookNotificationDto): Promise<void> {
+    try {
+      this.logger.log(`[Webhook] Received notification with ${notification.value?.length || 0} item(s)`);
+      this.logger.debug(`[Webhook] Full notification: ${JSON.stringify(notification, null, 2)}`);
+
+      // Notification contains an array of value objects
+      if (!notification.value || notification.value.length === 0) {
+        this.logger.warn('[Webhook] Notification has no value array');
+        return;
+      }
+
+      // Process each notification in the batch
+      for (const item of notification.value) {
+        try {
+          this.logger.debug(
+            `[Webhook] Processing item: resource=${item.resource}, changeType=${item.changeType}, clientState=${item.clientState}`,
+          );
+
+          // Validate client state
+          const validation = await this.validateWebhookNotification(item.clientState);
+          if (!validation) {
+            this.logger.warn(`[Webhook] Invalid clientState: ${item.clientState}, skipping notification`);
+            continue;
+          }
+
+          const { userId, subscriptionId } = validation;
+          this.logger.debug(`[Webhook] Validated: userId=${userId}, subscriptionId=${subscriptionId}`);
+
+          // Get user's tenant ID
+          const user = await this.db.query.users.findFirst({
+            where: eq(users.id, userId),
+            columns: { id: true, tenantId: true },
+          });
+
+          if (!user || !user.tenantId) {
+            this.logger.warn(`[Webhook] User ${userId} not found or has no tenantId, skipping notification`);
+            continue;
+          }
+
+          this.logger.log(
+            `[Webhook] Processing for user ${userId}: resource=${item.resource}, changeType=${item.changeType}`,
+          );
+
+          // Route to appropriate handler based on resource type
+          const resourceId = item.resourceData?.id;
+          if (!resourceId) {
+            this.logger.warn('[Webhook] No resourceData.id in notification item');
+            continue;
+          }
+
+          this.logger.debug(`[Webhook] Resource ID: ${resourceId}`);
+
+          if (item.resource.includes('/messages')) {
+            // Email notification
+            this.logger.log(`[Webhook] Routing to EmailWebhookHandler for message ${resourceId}`);
+            await this.emailWebhookHandler.handleNewEmail(resourceId, userId, user.tenantId);
+            this.logger.log(`[Webhook] EmailWebhookHandler completed for message ${resourceId}`);
+          } else if (item.resource.includes('/events')) {
+            // Calendar notification
+            this.logger.log(`[Webhook] Routing to CalendarWebhookHandler for event ${resourceId}`);
+            await this.calendarWebhookHandler.handleCalendarEvent(resourceId, userId, user.tenantId);
+            this.logger.log(`[Webhook] CalendarWebhookHandler completed for event ${resourceId}`);
+          } else {
+            this.logger.warn(`[Webhook] Unknown resource type: ${item.resource}`);
+          }
+        } catch (error) {
+          this.logger.error(`Failed to process notification item: ${error.message}`, error.stack);
+          // Continue processing other notifications
+        }
+      }
+    } catch (error) {
+      this.logger.error(`Failed to process webhook notification: ${error.message}`, error.stack);
+    }
   }
 }

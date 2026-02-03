@@ -7,7 +7,7 @@ import { eq, and, isNull, lte, inArray } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { reminders, users } from '../../schema';
-import { IntegrationService } from '../integration/integration.service';
+import { TokenService, TokenProviderType } from '../token/token.service';
 import { QUEUE_NAMES } from '../../core/queue/queues';
 import {
   CreateFollowUpReminderDto,
@@ -25,7 +25,7 @@ import {
 export class ReminderService {
   constructor(
     @Inject(DRIZZLE_CLIENT) private db: Database,
-    private integrationService: IntegrationService,
+    private tokenService: TokenService,
     private logger: Logger,
     @InjectQueue(QUEUE_NAMES.REMINDERS) private reminderQueue: Queue,
   ) {}
@@ -386,24 +386,33 @@ export class ReminderService {
       const encodedConvId = encodeURIComponent(conversationId);
       const afterDateIso = afterDate.toISOString();
 
-      // Get messages in conversation received after the specified date
+      // Get user's email first to identify original recipients
+      const userEmail = await this.getUserEmail(userId);
+
+      // Query only INBOX folder to get incoming messages (replies)
+      // This avoids picking up sent messages from the same conversation
       const messages = await graphClient
-        .api(`/me/messages`)
+        .api(`/me/mailFolders/inbox/messages`)
         .filter(`conversationId eq '${encodedConvId}' and receivedDateTime ge ${afterDateIso}`)
         .select('id,from,receivedDateTime,subject')
-        .orderby('receivedDateTime desc')
-        .top(10)
+        .top(50)
         .get();
 
       if (!messages.value || messages.value.length === 0) {
         return { hasReply: false };
       }
 
-      // Get user's email to filter out their own messages
-      const userEmail = await this.getUserEmail(userId);
+      // Sort messages by receivedDateTime descending (newest first)
+      const sortedMessages = messages.value.sort((a: any, b: any) => {
+        const dateA = new Date(a.receivedDateTime).getTime();
+        const dateB = new Date(b.receivedDateTime).getTime();
+        return dateB - dateA;
+      });
 
       // Filter for replies from others (not from the user)
-      const replies = messages.value.filter((msg: any) => {
+      // Since we're querying inbox, these should already be incoming messages
+      // But we double-check to ensure they're not from the user
+      const replies = sortedMessages.filter((msg: any) => {
         const senderEmail = msg.from?.emailAddress?.address;
         return senderEmail && senderEmail.toLowerCase() !== userEmail.toLowerCase();
       });
@@ -421,7 +430,8 @@ export class ReminderService {
 
       return { hasReply: false };
     } catch (error) {
-      this.logger.error(`Failed to check conversation ${conversationId} for replies`, error);
+      this.logger.error(`Failed to check conversation ${conversationId} for replies`);
+      this.logger.debug(error);
       return { hasReply: false };
     }
   }
@@ -481,7 +491,8 @@ export class ReminderService {
 
       return result;
     } catch (error) {
-      this.logger.error(`Failed to check for replies and auto-skip for reminder ${reminder.id}`, error);
+      this.logger.error(`Failed to check for replies and auto-skip for reminder ${reminder.id}`);
+      this.logger.debug(error);
       return { hasReply: false };
     }
   }
@@ -642,7 +653,7 @@ export class ReminderService {
    * Get Graph API client for user
    */
   private async getGraphClient(userId: string): Promise<Client> {
-    const accessToken = await this.integrationService['getAccessTokenForUser'](userId);
+    const accessToken = await this.tokenService.getAccessTokenForUser(userId, TokenProviderType.MICROSOFT);
 
     return Client.init({
       authProvider: (done) => {
