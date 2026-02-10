@@ -50,6 +50,13 @@
       "when": 1770062705331,
       "tag": "0006_harsh_big_bertha",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1770079061597,
+      "tag": "0007_grey_kronos",
+      "breakpoints": true
     }
   ]
 }

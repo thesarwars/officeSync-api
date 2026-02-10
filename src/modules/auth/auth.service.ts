@@ -359,12 +359,22 @@ export class AuthService {
   async getUserProfile(userId: string): Promise<UserProfileDto> {
     const user = await this.db.query.users.findFirst({
       where: eq(users.id, userId),
-      with: { tenant: true },
+      with: {
+        tenant: {
+          columns: {
+            id: true,
+            name: true,
+            status: true,
+          },
+        },
+      },
     });
 
     if (!user) {
       throw new UnauthorizedException('User not found');
     }
+
+    const tenant = user.tenant && !Array.isArray(user.tenant) ? user.tenant : null;
 
     return {
       id: user.id,
@@ -373,11 +383,11 @@ export class AuthService {
       avatarUrl: user.avatarUrl,
       role: user.role,
       tenantId: user.tenantId,
-      tenant: user.tenant
+      tenant: tenant
         ? {
-            id: user.tenant.id,
-            name: user.tenant.name,
-            status: user.tenant.status,
+            id: tenant.id,
+            name: tenant.name,
+            status: tenant.status as string,
           }
         : null,
       lastSeenAt: user.lastSeenAt,

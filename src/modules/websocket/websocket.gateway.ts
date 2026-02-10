@@ -223,29 +223,6 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
   }
 
   /**
-   * Subscribe to chat room
-   */
-  @SubscribeMessage('chat:subscribe')
-  async handleChatSubscribe(@MessageBody() data: { chatId: string }, @ConnectedSocket() client: Socket) {
-    const user = client.data.user;
-    if (!user) {
-      return { error: 'Unauthorized' };
-    }
-
-    await this.roomService.joinChatRoom(client, data.chatId);
-    return { status: 'subscribed', chatId: data.chatId };
-  }
-
-  /**
-   * Unsubscribe from chat room
-   */
-  @SubscribeMessage('chat:unsubscribe')
-  async handleChatUnsubscribe(@MessageBody() data: { chatId: string }, @ConnectedSocket() client: Socket) {
-    await this.roomService.leaveChatRoom(client, data.chatId);
-    return { status: 'unsubscribed', chatId: data.chatId };
-  }
-
-  /**
    * Get online users for tenant
    */
   @SubscribeMessage('presence:get-online-users')

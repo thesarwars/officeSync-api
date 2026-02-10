@@ -31,6 +31,7 @@ import { FileModule } from './modules/file/file.module';
 import { SearchModule } from './modules/search/search.module';
 import { WebSocketModule } from './modules/websocket/websocket.module';
 import { NotificationModule } from './modules/notification/notification.module';
+import { ChatModule } from './modules/chat/chat.module';
 
 @Module({
   imports: [
@@ -101,6 +102,7 @@ import { NotificationModule } from './modules/notification/notification.module';
     SearchModule,
     WebSocketModule,
     NotificationModule,
+    ChatModule,
   ],
   controllers: [AppController],
   providers: [
