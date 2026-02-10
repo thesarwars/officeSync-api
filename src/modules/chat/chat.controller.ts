@@ -62,6 +62,31 @@ export class ChatController {
   }
 
   /**
+   * Get total unread message count for the current user
+   */
+  @Get('unread-count')
+  @ApiOperation({
+    summary: 'Get total unread message count',
+    description: 'Get the total number of unread messages across all chats for the current user',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Total unread count retrieved successfully',
+    schema: {
+      type: 'object',
+      properties: {
+        totalUnreadCount: { type: 'number', example: 42 },
+      },
+    },
+  })
+  async getTotalUnreadCount(
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+  ): Promise<{ totalUnreadCount: number }> {
+    return this.chatService.getTotalUnreadCount(user.id, tenantId);
+  }
+
+  /**
    * Get all chats for the current user
    */
   @Get()
@@ -71,7 +96,12 @@ export class ChatController {
   })
   @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (default: 1)' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Items per page (default: 20, max: 100)' })
-  @ApiQuery({ name: 'search', required: false, type: String, description: 'Search chats by name or description' })
+  @ApiQuery({
+    name: 'search',
+    required: false,
+    type: String,
+    description: 'Search chats by name, description, participant name, or participant email',
+  })
   @ApiResponse({
     status: 200,
     description: 'Chats retrieved successfully',

@@ -1,5 +1,5 @@
 import { Injectable, Logger, Inject, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
-import { and, eq, isNull, desc, sql, inArray, or, ilike, gt } from 'drizzle-orm';
+import { and, eq, isNull, desc, sql, inArray, or, ilike, gt, not } from 'drizzle-orm';
 import { DRIZZLE_CLIENT, type Database } from '../../core/db';
 import { chats, chatParticipants, chatMessages } from './schema/chat.schema';
 import { users } from '../user/schema/user.schema';
@@ -265,6 +265,56 @@ export class ChatService {
     // Build where conditions
     const conditions = [eq(chatParticipants.userId, userId), isNull(chatParticipants.leftAt)];
 
+    // If search is provided, find matching chats by participant names or emails
+    let chatIdsFromParticipantSearch: string[] = [];
+    if (search) {
+      // First, get all chat IDs where the current user is a participant
+      const userChatIds = await this.db
+        .selectDistinct({ chatId: chatParticipants.chatId })
+        .from(chatParticipants)
+        .innerJoin(chats, eq(chats.id, chatParticipants.chatId))
+        .where(
+          and(
+            eq(chatParticipants.userId, userId),
+            isNull(chatParticipants.leftAt),
+            eq(chats.tenantId, tenantId),
+            isNull(chats.deletedAt),
+          ),
+        );
+
+      const userChatIdList = userChatIds.map((c) => c.chatId);
+
+      // Only search within chats where the current user is a participant
+      if (userChatIdList.length > 0) {
+        const participantMatches = await this.db
+          .selectDistinct({ chatId: chatParticipants.chatId })
+          .from(chatParticipants)
+          .innerJoin(users, eq(users.id, chatParticipants.userId))
+          .where(
+            and(
+              inArray(chatParticipants.chatId, userChatIdList),
+              isNull(chatParticipants.leftAt),
+              or(ilike(users.displayName, `%${search}%`), ilike(users.email, `%${search}%`)),
+            ),
+          );
+
+        chatIdsFromParticipantSearch = participantMatches.map((m) => m.chatId);
+      }
+    }
+
+    // Build search condition: match chat name, description, OR participant names
+    let searchCondition: any = undefined;
+    if (search) {
+      const nameDescConditions = or(ilike(chats.name, `%${search}%`), ilike(chats.description, `%${search}%`));
+
+      // If we found chats with matching participants, include them
+      if (chatIdsFromParticipantSearch.length > 0) {
+        searchCondition = or(nameDescConditions, inArray(chats.id, chatIdsFromParticipantSearch));
+      } else {
+        searchCondition = nameDescConditions;
+      }
+    }
+
     // Join with chats table for search and tenant filtering
     const chatsList = await this.db
       .select({
@@ -272,14 +322,7 @@ export class ChatService {
       })
       .from(chatParticipants)
       .innerJoin(chats, eq(chats.id, chatParticipants.chatId))
-      .where(
-        and(
-          ...conditions,
-          eq(chats.tenantId, tenantId),
-          isNull(chats.deletedAt),
-          search ? or(ilike(chats.name, `%${search}%`), ilike(chats.description, `%${search}%`)) : undefined,
-        ),
-      )
+      .where(and(...conditions, eq(chats.tenantId, tenantId), isNull(chats.deletedAt), searchCondition))
       .orderBy(desc(chats.lastMessageAt))
       .limit(limit)
       .offset(offset);
@@ -288,19 +331,12 @@ export class ChatService {
     const chatPromises = chatsList.map((c) => this.getChatById(c.chatId, userId, tenantId));
     const chatsData = await Promise.all(chatPromises);
 
-    // Get total count
+    // Get total count (using same search logic)
     const [totalResult] = await this.db
       .select({ count: sql<number>`count(distinct ${chatParticipants.chatId})` })
       .from(chatParticipants)
       .innerJoin(chats, eq(chats.id, chatParticipants.chatId))
-      .where(
-        and(
-          ...conditions,
-          eq(chats.tenantId, tenantId),
-          isNull(chats.deletedAt),
-          search ? or(ilike(chats.name, `%${search}%`), ilike(chats.description, `%${search}%`)) : undefined,
-        ),
-      );
+      .where(and(...conditions, eq(chats.tenantId, tenantId), isNull(chats.deletedAt), searchCondition));
 
     const total = Number(totalResult?.count || 0);
 
@@ -972,5 +1008,54 @@ export class ChatService {
       .where(and(eq(chatParticipants.chatId, chatId), eq(chatParticipants.userId, userId)));
 
     this.logger.log(`Chat ${chatId} deleted for user ${userId} (per-user deletion)`);
+  }
+
+  /**
+   * Get total unread message count across all chats for a user
+   * Used for showing global unread badge (e.g., in sidebar/header)
+   */
+  async getTotalUnreadCount(userId: string, tenantId: string): Promise<{ totalUnreadCount: number }> {
+    // Get all active chats for the user
+    const userChats = await this.db
+      .select({ chatId: chatParticipants.chatId })
+      .from(chatParticipants)
+      .innerJoin(chats, eq(chats.id, chatParticipants.chatId))
+      .where(
+        and(
+          eq(chatParticipants.userId, userId),
+          eq(chats.tenantId, tenantId),
+          isNull(chatParticipants.leftAt),
+          isNull(chats.deletedAt),
+        ),
+      );
+
+    if (userChats.length === 0) {
+      return { totalUnreadCount: 0 };
+    }
+
+    const chatIds = userChats.map((c) => c.chatId);
+
+    // Count unread messages across all chats
+    // A message is unread if:
+    // 1. It's not deleted
+    // 2. It's not sent by this user
+    // 3. This user is not in the readBy array
+    const [result] = await this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(chatMessages)
+      .where(
+        and(
+          inArray(chatMessages.chatId, chatIds),
+          isNull(chatMessages.deletedAt),
+          not(eq(chatMessages.senderId, userId)),
+          sql`NOT (${userId} = ANY(${chatMessages.readBy}))`,
+        ),
+      );
+
+    const totalUnreadCount = Number(result?.count || 0);
+
+    this.logger.log(`Total unread count for user ${userId}: ${totalUnreadCount}`);
+
+    return { totalUnreadCount };
   }
 }
