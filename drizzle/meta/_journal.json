@@ -57,6 +57,48 @@
       "when": 1770079061597,
       "tag": "0007_grey_kronos",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1770079061700,
+      "tag": "0008_add_activity_indices",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1770079061800,
+      "tag": "0009_activity_triggers",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1770079061900,
+      "tag": "0010_label_activity_triggers",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1770079062000,
+      "tag": "0011_project_update_activity_triggers",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1770079062100,
+      "tag": "0012_content_activity_triggers",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1770079062200,
+      "tag": "0013_fix_activity_triggers_user_column",
+      "breakpoints": true
     }
   ]
 }
