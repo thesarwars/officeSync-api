@@ -799,6 +799,28 @@ export class ChatService {
       })
       .where(eq(chatMessages.id, messageId));
 
+    // Check if this is the last message in the chat
+    const [latestMessage] = await this.db
+      .select({ id: chatMessages.id })
+      .from(chatMessages)
+      .where(and(eq(chatMessages.chatId, message.chatId), isNull(chatMessages.deletedAt)))
+      .orderBy(desc(chatMessages.createdAt))
+      .limit(1);
+
+    // If the edited message is the last message, update chat's lastMessagePreview
+    if (latestMessage && latestMessage.id === messageId) {
+      const preview = dto.body.length > 100 ? dto.body.substring(0, 100) + '...' : dto.body;
+      await this.db
+        .update(chats)
+        .set({
+          lastMessagePreview: preview,
+          updatedAt: new Date(),
+        })
+        .where(eq(chats.id, message.chatId));
+
+      this.logger.log(`Updated lastMessage preview for chat ${message.chatId} after edit`);
+    }
+
     this.logger.log(`Message edited: ${messageId}`);
 
     return this.getMessageById(messageId, userId, tenantId);
@@ -924,18 +946,31 @@ export class ChatService {
   }
 
   /**
-   * Delete a chat (soft delete)
+   * Delete a chat for the current user (per-user deletion)
+   * Like WhatsApp/Messenger: Marks the user as having left the chat
+   * Other participants can still see and use the chat
    */
   async deleteChat(chatId: string, userId: string, tenantId: string): Promise<void> {
     // Verify participant
-    const isParticipant = await this.verifyParticipant(chatId, userId, tenantId);
-    if (!isParticipant) {
+    const participant = await this.db.query.chatParticipants.findFirst({
+      where: and(
+        eq(chatParticipants.chatId, chatId),
+        eq(chatParticipants.userId, userId),
+        isNull(chatParticipants.leftAt), // Only active participants can delete
+      ),
+    });
+
+    if (!participant) {
       throw new ForbiddenException('You are not a participant of this chat');
     }
 
-    // Soft delete chat
-    await this.db.update(chats).set({ deletedAt: new Date() }).where(eq(chats.id, chatId));
+    // Mark participant as left (per-user deletion)
+    // This hides the chat for this user only, like WhatsApp/Messenger
+    await this.db
+      .update(chatParticipants)
+      .set({ leftAt: new Date() })
+      .where(and(eq(chatParticipants.chatId, chatId), eq(chatParticipants.userId, userId)));
 
-    this.logger.log(`Chat deleted: ${chatId}`);
+    this.logger.log(`Chat ${chatId} deleted for user ${userId} (per-user deletion)`);
   }
 }

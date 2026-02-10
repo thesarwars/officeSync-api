@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { ChatService } from './chat.service';
+import { ChatGateway } from './chat.gateway';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { SendMessageDto } from './dto/send-message.dto';
 import { ChatQueryDto } from './dto/chat-query.dto';
@@ -33,7 +34,10 @@ import { CurrentTenant, CurrentUser, type JwtPayload } from '../../common/decora
 @ApiBearerAuth()
 @Controller('chats')
 export class ChatController {
-  constructor(private readonly chatService: ChatService) {}
+  constructor(
+    private readonly chatService: ChatService,
+    private readonly chatGateway: ChatGateway,
+  ) {}
 
   /**
    * Create a new chat
@@ -318,7 +322,12 @@ export class ChatController {
     @Param('messageId', ParseUUIDPipe) messageId: string,
     @Body() dto: UpdateMessageDto,
   ): Promise<MessageResponseDto> {
-    return this.chatService.updateMessage(messageId, user.id, tenantId, dto);
+    const updatedMessage = await this.chatService.updateMessage(messageId, user.id, tenantId, dto);
+
+    // Broadcast update to all participants in the chat
+    await this.chatGateway.broadcastMessageUpdate(chatId, updatedMessage);
+
+    return updatedMessage;
   }
 
   /**
@@ -345,6 +354,9 @@ export class ChatController {
     @Param('messageId', ParseUUIDPipe) messageId: string,
   ): Promise<void> {
     await this.chatService.deleteMessage(messageId, user.id, tenantId);
+
+    // Broadcast deletion to all participants in the chat
+    await this.chatGateway.broadcastMessageDelete(chatId, messageId);
   }
 
   /**
