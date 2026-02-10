@@ -38,6 +38,9 @@ export class ChatParticipantDto extends ChatUserDto {
 
   @ApiProperty()
   joinedAt: string;
+
+  @ApiPropertyOptional({ description: 'When the participant left the chat (null if still active)' })
+  leftAt?: string | null;
 }
 
 /**

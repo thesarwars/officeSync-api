@@ -130,7 +130,7 @@ export class ChatService {
       throw new NotFoundException('Chat not found');
     }
 
-    // Get participants with user details
+    // Get ALL participants with user details (including those who left)
     const participantsList = await this.db
       .select({
         userId: chatParticipants.userId,
@@ -140,13 +140,14 @@ export class ChatService {
         isAdmin: chatParticipants.isAdmin,
         lastReadAt: chatParticipants.lastReadAt,
         joinedAt: chatParticipants.joinedAt,
+        leftAt: chatParticipants.leftAt,
         displayName: users.displayName,
         email: users.email,
         avatarUrl: users.avatarUrl,
       })
       .from(chatParticipants)
       .innerJoin(users, eq(users.id, chatParticipants.userId))
-      .where(and(eq(chatParticipants.chatId, chatId), isNull(chatParticipants.leftAt)));
+      .where(eq(chatParticipants.chatId, chatId));
 
     // Get current user's participant record for unread count
     const currentUserParticipant = participantsList.find((p) => p.userId === userId);
@@ -202,7 +203,7 @@ export class ChatService {
       }
     }
 
-    // Map participants to DTO
+    // Map participants to DTO (frontend will handle "(Left)" display)
     const participantDtos: ChatParticipantDto[] = participantsList.map((p) => ({
       id: p.userId,
       displayName: p.displayName,
@@ -214,6 +215,7 @@ export class ChatService {
       isAdmin: p.isAdmin,
       lastReadAt: p.lastReadAt?.toISOString() || null,
       joinedAt: p.joinedAt.toISOString(),
+      leftAt: p.leftAt?.toISOString() || null,
     }));
 
     // Compute displayName and displayAvatar based on chat type
@@ -350,6 +352,7 @@ export class ChatService {
 
   /**
    * Send a message in a chat
+   * Auto-rejoins the other participant if this is a direct chat and they've left
    */
   async sendMessage(
     chatId: string,
@@ -361,6 +364,30 @@ export class ChatService {
     const isParticipant = await this.verifyParticipant(chatId, senderId, tenantId);
     if (!isParticipant) {
       throw new ForbiddenException('You are not a participant of this chat');
+    }
+
+    // Auto-rejoin logic for direct chats only
+    const chat = await this.db.query.chats.findFirst({
+      where: and(eq(chats.id, chatId), isNull(chats.deletedAt)),
+    });
+
+    if (chat?.type === 'direct') {
+      // Check if the other participant has left and auto-rejoin them
+      const allParticipants = await this.db.query.chatParticipants.findMany({
+        where: eq(chatParticipants.chatId, chatId),
+      });
+
+      for (const participant of allParticipants) {
+        if (participant.userId !== senderId && participant.leftAt) {
+          // Rejoin the other participant
+          await this.db
+            .update(chatParticipants)
+            .set({ leftAt: null })
+            .where(and(eq(chatParticipants.chatId, chatId), eq(chatParticipants.userId, participant.userId)));
+
+          this.logger.log(`Auto-rejoined user ${participant.userId} to direct chat ${chatId} (message sent)`);
+        }
+      }
     }
 
     // Check for duplicate message if clientId provided
@@ -528,6 +555,7 @@ export class ChatService {
     // Verify participant
     const isParticipant = await this.verifyParticipant(chatId, userId, tenantId);
     if (!isParticipant) {
+      this.logger.warn(`User ${userId} is not a participant of chat ${chatId}`);
       throw new ForbiddenException('You are not a participant of this chat');
     }
 
@@ -542,6 +570,10 @@ export class ChatService {
       offset,
     });
 
+    this.logger.debug(
+      `Found ${messagesList.length} messages in chat ${chatId} for user ${userId} (page: ${page}, total DB results: ${messagesList.length})`,
+    );
+
     // Get full message details
     const messagePromises = messagesList.map((m) => this.getMessageById(m.id, userId, tenantId));
     const messagesData = await Promise.all(messagePromises);
@@ -553,6 +585,8 @@ export class ChatService {
       .where(and(eq(chatMessages.chatId, chatId), isNull(chatMessages.deletedAt)));
 
     const total = Number(totalResult?.count || 0);
+
+    this.logger.log(`Returning ${messagesData.length} messages out of ${total} total for chat ${chatId}`);
 
     return {
       messages: messagesData,
@@ -894,6 +928,7 @@ export class ChatService {
   /**
    * Get or create a direct chat with another user
    * If a direct chat already exists, return it; otherwise create a new one
+   * Auto-rejoins if either participant has left (direct chats only)
    */
   async getOrCreateDirectChat(tenantId: string, userId: string, participantId: string): Promise<ChatResponseDto> {
     // Validate that users are different
@@ -906,6 +941,27 @@ export class ChatService {
 
     if (existingChat) {
       this.logger.log(`Direct chat already exists: ${existingChat.id}`);
+
+      // Auto-rejoin: Check if either participant has left and rejoin them
+      const participants = await this.db.query.chatParticipants.findMany({
+        where: and(
+          eq(chatParticipants.chatId, existingChat.id),
+          inArray(chatParticipants.userId, [userId, participantId]),
+        ),
+      });
+
+      // Rejoin any participant who has left
+      for (const participant of participants) {
+        if (participant.leftAt) {
+          await this.db
+            .update(chatParticipants)
+            .set({ leftAt: null })
+            .where(and(eq(chatParticipants.chatId, existingChat.id), eq(chatParticipants.userId, participant.userId)));
+
+          this.logger.log(`Auto-rejoined user ${participant.userId} to direct chat ${existingChat.id}`);
+        }
+      }
+
       return this.getChatById(existingChat.id, userId, tenantId);
     }
 
@@ -982,17 +1038,18 @@ export class ChatService {
   }
 
   /**
-   * Delete a chat for the current user (per-user deletion)
-   * Like WhatsApp/Messenger: Marks the user as having left the chat
+   * Leave a chat (hide it from the user's chat list)
+   * - Direct chats: User can auto-rejoin when messaging again
+   * - Group chats: User must be added back by admin
    * Other participants can still see and use the chat
    */
-  async deleteChat(chatId: string, userId: string, tenantId: string): Promise<void> {
+  async leaveChat(chatId: string, userId: string, tenantId: string): Promise<void> {
     // Verify participant
     const participant = await this.db.query.chatParticipants.findFirst({
       where: and(
         eq(chatParticipants.chatId, chatId),
         eq(chatParticipants.userId, userId),
-        isNull(chatParticipants.leftAt), // Only active participants can delete
+        isNull(chatParticipants.leftAt), // Only active participants can leave
       ),
     });
 
@@ -1000,15 +1057,26 @@ export class ChatService {
       throw new ForbiddenException('You are not a participant of this chat');
     }
 
-    // Mark participant as left (per-user deletion)
-    // This hides the chat for this user only, like WhatsApp/Messenger
+    // Mark participant as left
+    // Direct chats: Will auto-rejoin when user sends/receives message
+    // Group chats: Admin must add user back
     await this.db
       .update(chatParticipants)
       .set({ leftAt: new Date() })
       .where(and(eq(chatParticipants.chatId, chatId), eq(chatParticipants.userId, userId)));
 
-    this.logger.log(`Chat ${chatId} deleted for user ${userId} (per-user deletion)`);
+    this.logger.log(`🚪 User ${userId} left chat ${chatId}`);
   }
+
+  /**
+   * FUTURE: Delete a chat permanently for the current user
+   * Will be implemented when we add deletedAt column to chat_participants
+   * This would prevent auto-rejoin and force creating a new chat
+   */
+  // async deleteChat(chatId: string, userId: string, tenantId: string): Promise<void> {
+  //   // To be implemented with deletedAt column
+  //   // Sets deletedAt timestamp, creates new chat on next message attempt
+  // }
 
   /**
    * Get total unread message count across all chats for a user

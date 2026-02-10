@@ -390,26 +390,54 @@ export class ChatController {
   }
 
   /**
-   * Delete a chat (soft delete)
+   * Leave a chat conversation
+   * - Direct chats: Will auto-rejoin when either participant sends a message
+   * - Group chats: Admin must add user back to rejoin
    */
-  @Delete(':id')
-  @HttpCode(HttpStatus.NO_CONTENT)
+  @Post(':id/leave')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Delete a chat',
-    description: 'Soft delete a chat (participants only)',
+    summary: 'Leave a chat',
+    description:
+      'Leave a chat (hides from list). Direct chats auto-rejoin on message. Group chats require admin to add back.',
   })
   @ApiParam({ name: 'id', description: 'Chat UUID' })
   @ApiResponse({
-    status: 204,
-    description: 'Chat deleted successfully',
+    status: 200,
+    description: 'Successfully left the chat',
   })
   @ApiResponse({ status: 403, description: 'Not a participant of this chat' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
-  async deleteChat(
+  async leaveChat(
     @CurrentTenant() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Param('id', ParseUUIDPipe) chatId: string,
-  ): Promise<void> {
-    await this.chatService.deleteChat(chatId, user.id, tenantId);
+  ): Promise<{ message: string }> {
+    await this.chatService.leaveChat(chatId, user.id, tenantId);
+    return { message: 'Successfully left the chat' };
   }
+
+  /**
+   * COMMENTED OUT - FOR FUTURE USE
+   * Delete a chat permanently (will be implemented with deletedAt column)
+   */
+  // @Delete(':id')
+  // @HttpCode(HttpStatus.NO_CONTENT)
+  // @ApiOperation({
+  //   summary: 'Delete a chat permanently',
+  //   description: 'Permanently delete a chat for current user (prevents auto-rejoin)',
+  // })
+  // @ApiParam({ name: 'id', description: 'Chat UUID' })
+  // @ApiResponse({
+  //   status: 204,
+  //   description: 'Chat deleted permanently',
+  // })
+  // @ApiResponse({ status: 403, description: 'Not a participant of this chat' })
+  // async deleteChat(
+  //   @CurrentTenant() tenantId: string,
+  //   @CurrentUser() user: JwtPayload,
+  //   @Param('id', ParseUUIDPipe) chatId: string,
+  // ): Promise<void> {
+  //   await this.chatService.deleteChat(chatId, user.id, tenantId);
+  // }
 }
