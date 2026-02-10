@@ -38,13 +38,22 @@ export class AuthController {
     description: 'Authentication action type (defaults to login)',
     example: 'login',
   })
+  @ApiQuery({
+    name: 'redirectTo',
+    required: false,
+    description: 'URL path to redirect to after successful authentication (optional, e.g. `/tasks/etl-123`)',
+    example: '/tasks/etl-123',
+  })
   @ApiResponse({
     status: 200,
     description: 'Authorization URL generated successfully',
     type: AuthResponseDto,
   })
-  async authenticate(@Query('action') action: 'signup' | 'login' = 'login'): Promise<AuthResponseDto> {
-    return this.service.initiateAuth(action);
+  async authenticate(
+    @Query('action') action: 'signup' | 'login' = 'login',
+    @Query('redirectTo') redirectTo?: string,
+  ): Promise<AuthResponseDto> {
+    return this.service.initiateAuth(action, undefined, redirectTo);
   }
 
   /**

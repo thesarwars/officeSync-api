@@ -38,6 +38,7 @@ interface StateData {
   action: 'signup' | 'login' | 'invitation';
   token: string;
   timestamp: number;
+  redirectTo?: string | null;
   metadata?: {
     inviteToken?: string;
     tenantId?: string;
@@ -107,12 +108,14 @@ export class AuthService {
       teamId?: string | null;
       teamRole?: string | null;
     },
+    redirectTo?: string | null,
   ): Promise<AuthResponseDto> {
     const state = CryptoUtil.generateRandomToken();
     const stateData: StateData = {
       action,
       token: state,
       timestamp: Date.now(),
+      redirectTo: redirectTo || null,
       metadata: metadata || null,
     };
 
@@ -256,7 +259,8 @@ export class AuthService {
       const needsOnboarding = !hasTenant || !isTenantOnboarded;
 
       const userProfile = await this.getUserProfile(user.id);
-      const nextPageUrl = needsOnboarding ? '/onboarding' : '/';
+      const redirectTo = stateData.redirectTo || '/';
+      const nextPageUrl = needsOnboarding ? '/onboarding' : redirectTo;
 
       return {
         accessToken: jwtTokens.accessToken,
@@ -521,7 +525,7 @@ export class AuthService {
     const jwtTokens = this.generateTokens(user);
 
     const userProfile = await this.getUserProfile(user.id);
-    const nextPageUrl = '/';
+    const nextPageUrl = stateData.redirectTo || '/';
 
     return {
       accessToken: jwtTokens.accessToken,
