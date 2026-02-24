@@ -198,8 +198,12 @@ export class ProjectController {
     description: 'Project deleted successfully',
   })
   @ApiResponse({ status: 404, description: 'Project not found' })
-  async remove(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
-    return this.service.remove(tenantId, id);
+  async remove(
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<void> {
+    return this.service.remove(tenantId, id, user.id);
   }
 
   // ============================================================

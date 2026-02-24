@@ -406,6 +406,7 @@ export class TaskService {
       .update(tasks)
       .set({
         ...taskUpdateData,
+        updatedBy: userId,
         updatedAt: new Date(),
       })
       .where(eq(tasks.id, taskId))
@@ -707,7 +708,7 @@ export class TaskService {
   /**
    * Soft delete a task
    */
-  async remove(tenantId: string, taskId: string): Promise<void> {
+  async remove(tenantId: string, taskId: string, userId: string): Promise<void> {
     this.logger.log(`Soft deleting task: ${taskId} for tenant: ${tenantId}`);
 
     // Verify task exists and get its details
@@ -722,6 +723,7 @@ export class TaskService {
     await this.db
       .update(tasks)
       .set({
+        updatedBy: userId,
         deletedAt: new Date(),
         updatedAt: new Date(),
       })

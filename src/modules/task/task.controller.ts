@@ -208,8 +208,12 @@ export class TaskController {
   })
   @ApiResponse({ status: 400, description: 'Task has sub-tasks' })
   @ApiResponse({ status: 404, description: 'Task not found' })
-  async remove(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
-    return this.service.remove(tenantId, id);
+  async remove(
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<void> {
+    return this.service.remove(tenantId, id, user.id);
   }
 
   // ============================================================

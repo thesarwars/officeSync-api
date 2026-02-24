@@ -357,6 +357,7 @@ export class ProjectService {
       .update(projects)
       .set({
         ...projectUpdateData,
+        updatedBy: userId,
         updatedAt: new Date(),
       })
       .where(eq(projects.id, projectId))
@@ -626,7 +627,7 @@ export class ProjectService {
   /**
    * Soft delete a project
    */
-  async remove(tenantId: string, projectId: string): Promise<void> {
+  async remove(tenantId: string, projectId: string, userId: string): Promise<void> {
     this.logger.log(`Soft deleting project: ${projectId} for tenant: ${tenantId}`);
 
     // Verify project exists
@@ -635,6 +636,7 @@ export class ProjectService {
     await this.db
       .update(projects)
       .set({
+        updatedBy: userId,
         deletedAt: new Date(),
         updatedAt: new Date(),
       })

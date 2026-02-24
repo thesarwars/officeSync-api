@@ -99,6 +99,20 @@
       "when": 1770079062200,
       "tag": "0013_fix_activity_triggers_user_column",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1771839315458,
+      "tag": "0014_add_updated_by_to_projects_and_tasks",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1771839315500,
+      "tag": "0015_fix_activity_trigger_actor_attribution",
+      "breakpoints": true
     }
   ]
 }
