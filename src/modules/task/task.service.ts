@@ -778,6 +778,20 @@ export class TaskService {
       throw new BadRequestException('Failed to link message');
     }
 
+    // Store internetMessageId for cross-user lookup (non-critical)
+    try {
+      const internetMsgId = await this.emailService.fetchInternetMessageId(userId, decodedMsgId);
+      if (internetMsgId) {
+        await this.db
+          .update(taskEmails)
+          .set({ internetMessageId: internetMsgId })
+          .where(eq(taskEmails.id, linkedMessage.id));
+        linkedMessage.internetMessageId = internetMsgId;
+      }
+    } catch (error) {
+      this.logger.warn(`Failed to store internetMessageId for task email ${linkedMessage.id}`, error);
+    }
+
     this.logger.log(`Message linked successfully to task: ${taskId}`);
 
     // Transform to DTO with message data
@@ -1231,14 +1245,17 @@ export class TaskService {
    * Transform task emails to DTOs with message data (batch optimized)
    * Fetches messages from Microsoft Graph and user data
    */
-  private async transformTaskEmailsToDtos(taskEmails: TaskEmail[], userId: string): Promise<TaskEmailResponseDto[]> {
-    if (taskEmails.length === 0) {
+  private async transformTaskEmailsToDtos(
+    taskEmailsList: TaskEmail[],
+    userId: string,
+  ): Promise<TaskEmailResponseDto[]> {
+    if (taskEmailsList.length === 0) {
       return [];
     }
 
     // Collect unique linkedBy user IDs and messageIds
-    const linkedByIds = [...new Set(taskEmails.map((te) => te.linkedBy))];
-    const messageIds = taskEmails.map((te) => te.messageId);
+    const linkedByIds = [...new Set(taskEmailsList.map((te) => te.linkedBy))];
+    const messageIds = taskEmailsList.map((te) => te.messageId);
 
     // Batch fetch users who linked the messages
     const linkedByUsersData = await this.db
@@ -1321,13 +1338,31 @@ export class TaskService {
       ]),
     );
 
-    // Batch fetch messages from Microsoft Graph
+    // Batch fetch messages from Microsoft Graph using the linker's messageId
     const messagesMap = await this.emailService.getMessagesByIds(userId, messageIds);
+
+    // Fallback: For messages not found by messageId, try internetMessageId lookup
+    // This enables cross-user access — when the requesting user is a participant
+    // but the stored messageId belongs to a different user's mailbox
+    const missingWithFallback = taskEmailsList.filter((te) => !messagesMap.has(te.messageId) && te.internetMessageId);
+
+    if (missingWithFallback.length > 0) {
+      this.logger.log(`Attempting internetMessageId fallback for ${missingWithFallback.length} message(s)`);
+
+      const fallbackPromises = missingWithFallback.map(async (te) => {
+        const fallbackMessage = await this.emailService.getMessageByInternetMessageId(userId, te.internetMessageId!);
+        if (fallbackMessage) {
+          messagesMap.set(te.messageId, fallbackMessage);
+        }
+      });
+
+      await Promise.all(fallbackPromises);
+    }
 
     // Transform all task emails
     const results: TaskEmailResponseDto[] = [];
 
-    for (const taskEmail of taskEmails) {
+    for (const taskEmail of taskEmailsList) {
       const linkedByUser = linkedByMap.get(taskEmail.linkedBy);
       const message = messagesMap.get(taskEmail.messageId);
 
@@ -1338,7 +1373,7 @@ export class TaskService {
       }
 
       if (!message) {
-        this.logger.warn(`Message ${taskEmail.messageId} not available, skipping`);
+        this.logger.warn(`Message ${taskEmail.messageId} not available for user, skipping`);
         continue;
       }
 

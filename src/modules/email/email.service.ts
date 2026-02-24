@@ -764,10 +764,19 @@ export class EmailService {
         return;
       }
 
+      // Fetch internetMessageId for cross-user lookup
+      let internetMessageId: string | null = null;
+      try {
+        internetMessageId = await this.fetchInternetMessageId(userId, decodedMsgId);
+      } catch (error) {
+        this.logger.warn(`Failed to fetch internetMessageId during task link`, error);
+      }
+
       // Insert link
       await this.db.insert(taskEmails).values({
         taskId,
         messageId: decodedMsgId,
+        internetMessageId,
         subjectSnapshot: subject,
         linkedBy: userId,
         linkedAt: new Date(),
@@ -883,6 +892,52 @@ export class EmailService {
     } catch (error) {
       this.logger.error(`Failed to attach reminder to conversation ${conversation.id}`, error);
       // Don't throw - reminders are supplementary data
+    }
+  }
+
+  /**
+   * Fetch the internetMessageId for a given Graph message ID
+   * Lightweight call that only selects the internetMessageId field
+   */
+  async fetchInternetMessageId(userId: string, messageId: string): Promise<string | null> {
+    try {
+      const graphClient = await this.getGraphClient(userId);
+      const message = await graphClient.api(`/me/messages/${messageId}`).select('internetMessageId').get();
+
+      return message.internetMessageId || null;
+    } catch (error) {
+      this.logger.warn(`Failed to fetch internetMessageId for message ${messageId}`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Fetch a message by its internetMessageId (RFC 2822 ID)
+   * Used as a fallback when the Graph messageId doesn't resolve in the requesting user's mailbox
+   * The internetMessageId is shared across all recipients' mailboxes
+   */
+  async getMessageByInternetMessageId(userId: string, internetMessageId: string): Promise<EmailMessageDto | null> {
+    try {
+      const graphClient = await this.getGraphClient(userId);
+
+      const response = await graphClient
+        .api('/me/messages')
+        .filter(`internetMessageId eq '${internetMessageId}'`)
+        .select(
+          'id,conversationId,subject,from,toRecipients,ccRecipients,bccRecipients,' +
+            'body,bodyPreview,isRead,isDraft,hasAttachments,importance,receivedDateTime,sentDateTime,flag',
+        )
+        .top(1)
+        .get();
+
+      if (response.value && response.value.length > 0) {
+        return this.mapGraphMessageToDto(response.value[0], true);
+      }
+
+      return null;
+    } catch (error) {
+      this.logger.warn(`Failed to fetch message by internetMessageId: ${internetMessageId}`, error);
+      return null;
     }
   }
 

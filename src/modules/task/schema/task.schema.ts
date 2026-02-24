@@ -84,6 +84,7 @@ export const taskEmails = pgTable('task_emails', {
     .notNull()
     .references(() => tasks.id, { onDelete: 'cascade' }),
   messageId: text('message_id').notNull(),
+  internetMessageId: text('internet_message_id'), // RFC 2822 ID, shared across all mailboxes — used for cross-user lookup
   subjectSnapshot: text('subject_snapshot'),
   linkedBy: uuid('linked_by')
     .notNull()
