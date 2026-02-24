@@ -13,6 +13,7 @@ import { Client, ResponseType } from '@microsoft/microsoft-graph-client';
 import { eq, and, isNull } from 'drizzle-orm';
 import { DRIZZLE_CLIENT, type Database } from '../../core/db';
 import { CryptoUtil } from '../../common/utils/crypto.util';
+import { windowsTimezoneToIana } from '../../common/utils/windows-tz-to-iana';
 import { users } from '../../schema';
 import { UserService } from '../user/user.service';
 import { TenantService } from '../tenant/tenant.service';
@@ -561,8 +562,11 @@ export class AuthService {
       const mailboxSettings = await graphClient.api('/me/mailboxSettings/timeZone').get();
       const tz = mailboxSettings?.value;
       if (tz && typeof tz === 'string') {
-        this.logger.debug(`Detected mailbox timezone: ${tz}`);
-        return tz;
+        // Microsoft returns Windows timezone IDs (e.g. "Eastern Standard Time")
+        // Convert to IANA format (e.g. "America/New_York") for frontend compatibility
+        const ianaTz = windowsTimezoneToIana(tz);
+        this.logger.debug(`Detected mailbox timezone: ${tz} → IANA: ${ianaTz}`);
+        return ianaTz;
       }
     } catch (error) {
       this.logger.debug('Could not fetch mailbox timezone, will use UTC as default');
