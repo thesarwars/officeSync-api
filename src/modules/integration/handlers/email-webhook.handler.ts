@@ -25,7 +25,7 @@ export class EmailWebhookHandler {
 
   /**
    * Handle new email notification from Microsoft Graph
-   * Checks for pending reminders and auto-completes if reply received
+   * Checks for pending follow-up reminders on the conversation and auto-skips them
    */
   async handleNewEmail(messageId: string, userId: string, tenantId: string): Promise<void> {
     try {
@@ -40,26 +40,41 @@ export class EmailWebhookHandler {
         `[EmailWebhook] Message fetched: subject="${message.subject}", conversationId=${message.conversationId}`,
       );
 
-      // 2. Check if this is a reply to a tracked conversation or message
-      this.logger.debug(`[EmailWebhook] Checking for pending reminders on conversation ${message.conversationId}`);
-      const pendingReminders = await this.reminderService.findPendingByTarget(userId, message.conversationId);
+      // 2. Check for pending follow-up reminders on this conversation
+      // Uses the dedicated conversationId column on the reminders table
+      this.logger.debug(
+        `[EmailWebhook] Checking for pending follow-up reminders on conversation ${message.conversationId}`,
+      );
+      const pendingReminders = await this.reminderService.findPendingByConversationId(userId, message.conversationId);
 
       if (pendingReminders.length === 0) {
-        this.logger.log(`[EmailWebhook] No pending reminders for conversation ${message.conversationId}`);
-        // Still create notification and emit WebSocket event for new email
+        this.logger.log(`[EmailWebhook] No pending follow-up reminders for conversation ${message.conversationId}`);
       } else {
-        this.logger.log(`[EmailWebhook] Found ${pendingReminders.length} pending reminder(s) for conversation`);
+        this.logger.log(
+          `[EmailWebhook] Found ${pendingReminders.length} pending follow-up reminder(s) for conversation`,
+        );
 
-        // 3. If reminders found, check and auto-skip them
-        for (const reminder of pendingReminders) {
-          this.logger.debug(`[EmailWebhook] Checking reminder ${reminder.id} for auto-skip`);
-          const { hasReply, replyInfo } = await this.reminderService.checkForRepliesAndAutoSkip(reminder);
+        // 3. Auto-skip each reminder — we already know a reply arrived (this IS the webhook for it)
+        const replyFromEmail = message.from?.email || 'recipient';
+        const replyFromName = message.from?.name || replyFromEmail;
 
-          if (hasReply) {
-            const replyFrom = replyInfo?.from || 'recipient';
-            this.logger.log(`[EmailWebhook] ✓ Reminder ${reminder.id} auto-skipped - reply received from ${replyFrom}`);
-          } else {
-            this.logger.debug(`[EmailWebhook] Reminder ${reminder.id} still pending - no reply detected`);
+        for (const reminder of pendingReminders as { id: string }[]) {
+          const { id: reminderId } = reminder;
+          try {
+            await this.reminderService.autoSkipForReply(reminderId, replyFromName, message.subject);
+            this.logger.log(`[EmailWebhook] ✓ Reminder ${reminderId} auto-skipped — reply from ${replyFromName}`);
+
+            // Emit WebSocket event so frontend knows the reminder was skipped
+            this.wsGateway.emitToUser(userId, 'reminder:skipped', {
+              reminderId,
+              reason: 'reply_received',
+              replyFrom: replyFromName,
+              replySubject: message.subject,
+              conversationId: message.conversationId,
+            });
+          } catch (skipError: unknown) {
+            const errMsg = skipError instanceof Error ? skipError.message : String(skipError);
+            this.logger.error(`[EmailWebhook] Failed to auto-skip reminder ${reminderId}: ${errMsg}`);
           }
         }
       }
@@ -94,11 +109,13 @@ export class EmailWebhookHandler {
           hasAttachments: message.hasAttachments,
         });
         this.logger.log(`[WebSocket] Successfully emitted email:new`);
-      } catch (error) {
-        this.logger.error(`[WebSocket] Failed to emit email:new: ${error.message}`);
+      } catch (wsError: unknown) {
+        const errMsg = wsError instanceof Error ? wsError.message : String(wsError);
+        this.logger.error(`[WebSocket] Failed to emit email:new: ${errMsg}`);
       }
-    } catch (error) {
-      this.logger.error(`Failed to handle email webhook for message ${messageId}`, error);
+    } catch (error: unknown) {
+      const stack = error instanceof Error ? error.stack : undefined;
+      this.logger.error(`Failed to handle email webhook for message ${messageId}`, stack);
     }
   }
 }

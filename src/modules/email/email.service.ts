@@ -810,11 +810,17 @@ export class EmailService {
         if (reminder) {
           // Check for replies and auto-skip if needed (only for scheduled reminders)
           if (reminder.status === 'scheduled') {
-            await this.reminderService.checkForRepliesAndAutoSkip(reminder);
-            // Reload reminder to get updated status
-            const updated = messageReminders.get(message.id) || conversationReminders.get(message.conversationId);
-            if (updated) {
-              reminder = updated;
+            const result = await this.reminderService.checkForRepliesAndAutoSkip(reminder);
+            if (result.hasReply) {
+              // Update local object to reflect the DB changes (avoid returning stale status)
+              const replyFrom = result.replyInfo?.from || 'recipient';
+              const skipNote = `Email already received a reply from ${replyFrom}. Auto-skipped.`;
+              reminder = {
+                ...reminder,
+                status: 'skipped',
+                note: reminder.note ? `${reminder.note}\n\n${skipNote}` : skipNote,
+                statusChangedAt: new Date(),
+              };
             }
           }
 
@@ -846,19 +852,32 @@ export class EmailService {
       const conversationReminder = reminder.get(conversation.id);
 
       if (conversationReminder) {
+        let reminderData = conversationReminder;
+
         // Check for replies and auto-skip if needed (only for scheduled reminders)
         if (conversationReminder.status === 'scheduled') {
-          await this.reminderService.checkForRepliesAndAutoSkip(conversationReminder);
+          const result = await this.reminderService.checkForRepliesAndAutoSkip(conversationReminder);
+          if (result.hasReply) {
+            // Update local data to reflect the DB changes (avoid returning stale status)
+            const replyFrom = result.replyInfo?.from || 'recipient';
+            const skipNote = `Email already received a reply from ${replyFrom}. Auto-skipped.`;
+            reminderData = {
+              ...conversationReminder,
+              status: 'skipped',
+              note: conversationReminder.note ? `${conversationReminder.note}\n\n${skipNote}` : skipNote,
+              statusChangedAt: new Date(),
+            };
+          }
         }
 
         // Attach reminder to conversation
         conversation.reminder = {
-          id: conversationReminder.id,
-          title: conversationReminder.title,
-          note: conversationReminder.note,
-          triggerAt: conversationReminder.triggerAt,
-          status: conversationReminder.status,
-          statusChangedAt: conversationReminder.statusChangedAt,
+          id: reminderData.id,
+          title: reminderData.title,
+          note: reminderData.note,
+          triggerAt: reminderData.triggerAt,
+          status: reminderData.status,
+          statusChangedAt: reminderData.statusChangedAt,
         };
       }
     } catch (error) {

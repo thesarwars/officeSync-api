@@ -308,6 +308,49 @@ export class ReminderService {
   }
 
   /**
+   * Find pending follow-up reminders by conversationId
+   * Searches the dedicated conversationId column (not targetId)
+   * Used by the webhook handler when a new email arrives in a conversation
+   */
+  async findPendingByConversationId(userId: string, conversationId: string): Promise<any[]> {
+    return this.db.query.reminders.findMany({
+      where: and(
+        eq(reminders.userId, userId),
+        eq(reminders.conversationId, conversationId),
+        eq(reminders.status, ReminderStatus.SCHEDULED),
+        eq(reminders.type, ReminderType.EMAIL_FOLLOWUP),
+        isNull(reminders.deletedAt),
+      ),
+    });
+  }
+
+  /**
+   * Auto-skip a follow-up reminder because a reply was received
+   * Updates the status to SKIPPED, sets a descriptive note, and cancels the BullMQ job
+   * Called directly from the webhook handler when we already know a reply arrived
+   */
+  async autoSkipForReply(reminderId: string, replyFrom: string, replySubject?: string): Promise<void> {
+    const skipNote = replySubject
+      ? `Reply received from ${replyFrom} ("${replySubject}"). Follow-up reminder auto-skipped.`
+      : `Reply received from ${replyFrom}. Follow-up reminder auto-skipped.`;
+
+    await this.db
+      .update(reminders)
+      .set({
+        status: ReminderStatus.SKIPPED,
+        note: skipNote,
+        statusChangedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(reminders.id, reminderId), eq(reminders.status, ReminderStatus.SCHEDULED)));
+
+    // Cancel the scheduled BullMQ job so it doesn't fire later
+    await this.cancelReminderJob(reminderId);
+
+    this.logger.log(`Auto-skipped reminder ${reminderId} - reply received from ${replyFrom}`);
+  }
+
+  /**
    * Batch fetch reminders by messageIds
    * Returns a map of messageId -> reminder
    */
@@ -485,6 +528,9 @@ export class ReminderService {
             updatedAt: new Date(),
           })
           .where(eq(reminders.id, reminder.id));
+
+        // Cancel the scheduled BullMQ job so it doesn't fire later
+        await this.cancelReminderJob(reminder.id);
 
         this.logger.log(`Auto-skipped reminder ${reminder.id} - email already received reply`);
       }
