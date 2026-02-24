@@ -9,7 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { ConfidentialClientApplication, AuthorizationUrlRequest, AuthorizationCodeRequest } from '@azure/msal-node';
-import { Client } from '@microsoft/microsoft-graph-client';
+import { Client, ResponseType } from '@microsoft/microsoft-graph-client';
 import { eq, and, isNull } from 'drizzle-orm';
 import { DRIZZLE_CLIENT, type Database } from '../../core/db';
 import { CryptoUtil } from '../../common/utils/crypto.util';
@@ -30,6 +30,7 @@ import {
 } from './dto/auth.dto';
 import type { AuthenticationResult } from '@azure/msal-node';
 import { TokenService } from '../token/token.service';
+import { StorageService } from '../file/storage.service';
 
 /**
  * State data structure for OAuth flow
@@ -68,6 +69,7 @@ export class AuthService {
     private tenantService: TenantService,
     private inviteService: InviteService,
     private teamService: TeamService,
+    private storageService: StorageService,
   ) {
     // Initialize MSAL client
     this.redirectUri = this.configService.get<string>('MS_REDIRECT_URI')!;
@@ -242,9 +244,9 @@ export class AuthService {
       }
 
       // Sync avatar from Microsoft Graph
-      const avatarUrl = await this.getUserAvatar(user.id, tokenResponse.accessToken);
-      if (avatarUrl && user.tenantId) {
-        await this.userService.updateAvatar(user.id, user.tenantId, avatarUrl);
+      const avatarUrl = await this.syncUserAvatar(user.id, tokenResponse.accessToken);
+      if (avatarUrl) {
+        await this.userService.updateAvatarById(user.id, avatarUrl);
       }
 
       // Issue application JWT tokens
@@ -516,9 +518,9 @@ export class AuthService {
     }
 
     // Sync avatar from Microsoft Graph
-    const avatarUrl = await this.getUserAvatar(user.id, tokenResponse.accessToken);
-    if (avatarUrl && user.tenantId) {
-      await this.userService.updateAvatar(user.id, user.tenantId, avatarUrl);
+    const avatarUrl = await this.syncUserAvatar(user.id, tokenResponse.accessToken);
+    if (avatarUrl) {
+      await this.userService.updateAvatarById(user.id, avatarUrl);
     }
 
     // Generate JWT tokens
@@ -565,14 +567,15 @@ export class AuthService {
   }
 
   /**
-   * Fetches the user's profile photo from Microsoft Graph and returns it as a Base64 data URI.
-   * The photo is retrieved once using the provided access token and can be stored for reuse.
+   * Downloads the user's profile photo from Microsoft Graph, stores it
+   * in the configured storage backend (local or S3), and returns a
+   * publicly accessible URL served by the `/auth/avatar/:userId` endpoint.
    *
    * @param userId - ID of the user whose avatar is being synced
    * @param accessToken - OAuth access token with Graph API permissions
-   * @returns Base64-encoded JPEG data URI, or null if no photo is available
+   * @returns Accessible avatar URL, or null if no photo is available
    */
-  private async getUserAvatar(userId: string, accessToken: string): Promise<string | null> {
+  private async syncUserAvatar(userId: string, accessToken: string): Promise<string | null> {
     try {
       const graphClient = Client.init({
         authProvider: (done) => {
@@ -580,20 +583,44 @@ export class AuthService {
         },
       });
 
-      // Retrieve raw photo bytes from Graph API
-      const photo: ArrayBuffer = (await graphClient.api('/me/photo/$value').get()) as ArrayBuffer;
-
-      // Convert ArrayBuffer to Node.js Buffer
+      // Retrieve raw photo bytes from Graph API (must request ArrayBuffer explicitly)
+      const photo: ArrayBuffer = await graphClient.api('/me/photo/$value').responseType(ResponseType.ARRAYBUFFER).get();
       const buffer = Buffer.from(photo);
 
-      // Encode as Base64 string
-      const base64Image = buffer.toString('base64');
+      // Store in the configured storage backend under the 'avatars' bucket
+      const key = `${userId}.jpg`;
+      await this.storageService.uploadFile(buffer, key, 'avatars', 'image/jpeg');
 
-      // Return as data URI for direct use in <img src="...">
-      return `data:image/jpeg;base64,${base64Image}`;
+      // Build a publicly accessible URL served by our own API
+      const apiUrl = this.configService.get<string>('API_URL')?.replace(/\/+$/, '') || 'http://localhost:3000';
+
+      return `${apiUrl}/auth/avatar/${userId}`;
     } catch (error) {
       // Log and return null if the user has no photo or request fails
       this.logger.log(`No avatar available for user ${userId}`);
+      return null;
+    }
+  }
+
+  /**
+   * Streams the stored avatar image for a given user.
+   * Used by the public GET /auth/avatar/:userId endpoint.
+   *
+   * @param userId - ID of the user whose avatar to retrieve
+   * @returns Readable stream of the avatar image, or null if not found
+   */
+  async getStoredAvatar(userId: string): Promise<NodeJS.ReadableStream | null> {
+    const key = `${userId}.jpg`;
+
+    try {
+      const exists = await this.storageService.fileExists(key, 'avatars');
+      if (!exists) {
+        return null;
+      }
+
+      return await this.storageService.downloadFile(key, 'avatars');
+    } catch (error) {
+      this.logger.warn(`Failed to retrieve stored avatar for user ${userId}`);
       return null;
     }
   }

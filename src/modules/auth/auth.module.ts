@@ -13,6 +13,7 @@ import { TenantModule } from '../tenant/tenant.module';
 import { InviteModule } from '../invite/invite.module';
 import { TeamModule } from '../team/team.module';
 import { TokenModule } from '../token/token.module';
+import { FileModule } from '../file/file.module';
 
 /**
  * Auth Module
@@ -31,6 +32,9 @@ import { TokenModule } from '../token/token.module';
 
     // Token module for Microsoft token persistence
     TokenModule,
+
+    // File module for avatar storage
+    FileModule,
 
     // Passport module for authentication strategies
     PassportModule.register({ defaultStrategy: 'jwt' }),

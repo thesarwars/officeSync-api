@@ -148,6 +148,16 @@ export class UserService {
   }
 
   /**
+   * Update user avatar URL by user ID only (no tenant constraint).
+   * Used during authentication flows where tenant may not yet be assigned.
+   */
+  async updateAvatarById(userId: string, avatarUrl: string): Promise<void> {
+    this.logger.log(`Updating avatar for user (by ID): ${userId}`);
+
+    await this.db.update(users).set({ avatarUrl, updatedAt: new Date() }).where(eq(users.id, userId));
+  }
+
+  /**
    * Get user preferences (creates default if not exists)
    */
   async getPreferences(userId: string, tenantId: string): Promise<UserPreferences> {

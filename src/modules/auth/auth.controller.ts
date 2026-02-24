@@ -1,4 +1,16 @@
-import { Controller, Post, Get, Query, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Get,
+  Query,
+  Body,
+  Param,
+  Res,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
+} from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { Public, CurrentUser, SkipTenantGuard } from '../../common/decorators';
@@ -131,6 +143,30 @@ export class AuthController {
   })
   async refreshTokens(@Body() refreshTokenDto: RefreshTokenDto): Promise<TokensResponseDto> {
     return this.service.refreshTokens(refreshTokenDto.refreshToken);
+  }
+
+  /**
+   * Get user avatar image
+   * Publicly accessible — serves the stored avatar for a given user.
+   */
+  @Public()
+  @Get('avatar/:userId')
+  @ApiOperation({
+    summary: 'Get user avatar image',
+    description: 'Publicly accessible endpoint that serves the stored avatar for a given user',
+  })
+  @ApiResponse({ status: 200, description: 'Avatar image streamed successfully' })
+  @ApiResponse({ status: 404, description: 'Avatar not found' })
+  async getAvatar(@Param('userId') userId: string, @Res() res: Response): Promise<void> {
+    const stream = await this.service.getStoredAvatar(userId);
+
+    if (!stream) {
+      throw new NotFoundException('Avatar not found');
+    }
+
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    stream.pipe(res);
   }
 
   /**
