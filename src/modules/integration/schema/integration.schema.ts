@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, pgEnum, uniqueIndex } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, pgEnum, uniqueIndex, unique } from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
 import { tenants } from '../../tenant/schema/tenant.schema';
 import { users } from '../../user/schema/user.schema';
@@ -82,9 +82,7 @@ export const tokens = pgTable(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (table) => ({
-    userIdProviderUnique: uniqueIndex('tokens_user_id_provider_unique')
-      .on(table.userId, table.provider)
-      .where(sql`${table.deletedAt} IS NULL`),
+    userIdProviderUnique: unique('tokens_user_id_provider_unique').on(table.userId, table.provider),
   }),
 );
 
