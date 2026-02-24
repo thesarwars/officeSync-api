@@ -47,10 +47,10 @@ export class PresenceService {
     };
 
     await this.redis.setex(key, this.PRESENCE_TTL, JSON.stringify(presenceData));
-    
+
     // Mark for database update
     this.pendingUpdates.set(userId, new Date());
-    
+
     this.logger.log(`User ${userId} marked as online`);
   }
 
@@ -68,11 +68,11 @@ export class PresenceService {
 
       // Set with shorter TTL for offline status
       await this.redis.setex(key, 60, JSON.stringify(presenceData));
-      
+
       // Immediately update database for offline status
       await this.updateLastSeenInDb(userId, new Date());
       this.pendingUpdates.delete(userId);
-      
+
       this.logger.log(`User ${userId} marked as offline`);
     }
   }
@@ -156,7 +156,7 @@ export class PresenceService {
       const presenceData: PresenceData = JSON.parse(data);
       presenceData.lastSeen = new Date().toISOString();
       await this.redis.setex(key, this.PRESENCE_TTL, JSON.stringify(presenceData));
-      
+
       // Mark for database update
       this.pendingUpdates.set(userId, new Date());
     }
@@ -192,10 +192,7 @@ export class PresenceService {
    * Update last_seen_at in database for a single user
    */
   private async updateLastSeenInDb(userId: string, lastSeen: Date): Promise<void> {
-    await this.db
-      .update(users)
-      .set({ lastSeenAt: lastSeen })
-      .where(eq(users.id, userId));
+    await this.db.update(users).set({ lastSeenAt: lastSeen }).where(eq(users.id, userId));
   }
 
   /**

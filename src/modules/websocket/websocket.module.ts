@@ -14,13 +14,7 @@ import { UserModule } from '../user/user.module';
  * Exports gateway and services for use by other modules
  */
 @Module({
-  imports: [
-    ConfigModule,
-    ScheduleModule.forRoot(),
-    QueueModule,
-    DatabaseModule,
-    forwardRef(() => UserModule),
-  ],
+  imports: [ConfigModule, ScheduleModule.forRoot(), QueueModule, DatabaseModule, forwardRef(() => UserModule)],
   providers: [AppWebSocketGateway, PresenceService, RoomService],
   exports: [AppWebSocketGateway, PresenceService, RoomService],
 })

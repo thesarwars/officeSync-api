@@ -1,4 +1,14 @@
-import { IsEnum, IsOptional, IsUUID, IsString, IsArray, ArrayMinSize, ValidateIf, MinLength, MaxLength } from 'class-validator';
+import {
+  IsEnum,
+  IsOptional,
+  IsUUID,
+  IsString,
+  IsArray,
+  ArrayMinSize,
+  ValidateIf,
+  MinLength,
+  MaxLength,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**

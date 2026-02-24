@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsString, IsOptional, IsEnum, IsArray } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsArray, ValidateNested, IsObject } from 'class-validator';
+import { Type } from 'class-transformer';
 
 /**
  * Integration type enum
@@ -141,29 +142,73 @@ export class CreateGraphSubscriptionDto {
 }
 
 /**
- * Microsoft Graph webhook notification DTO
+ * Resource data within a Graph notification item
  */
-export class GraphWebhookNotificationDto {
-  @ApiProperty({ type: [Object] })
-  value: GraphNotificationItem[];
+export class GraphNotificationResourceDataDto {
+  @ApiProperty({ description: 'OData type of the resource' })
+  @IsOptional()
+  @IsString()
+  '@odata.type'?: string;
+
+  @ApiProperty({ description: 'OData ID of the resource' })
+  @IsOptional()
+  @IsString()
+  '@odata.id'?: string;
+
+  @ApiPropertyOptional({ description: 'Resource ID' })
+  @IsOptional()
+  @IsString()
+  id?: string;
+
+  // Allow additional dynamic properties from Microsoft Graph
+  [key: string]: unknown;
 }
 
 /**
  * Individual Graph notification item
+ * Converted from interface to class with class-validator decorators
+ * so ValidationPipe whitelist:true does not strip properties
  */
-export interface GraphNotificationItem {
+export class GraphNotificationItemDto {
+  @ApiProperty({ description: 'Subscription ID that triggered this notification' })
+  @IsString()
   subscriptionId: string;
+
+  @ApiProperty({ description: 'Client state for validation' })
+  @IsString()
   clientState: string;
+
+  @ApiProperty({ description: 'Type of change (created, updated, deleted)' })
+  @IsString()
   changeType: string;
+
+  @ApiProperty({ description: 'Graph resource path' })
+  @IsString()
   resource: string;
-  resourceData: {
-    '@odata.type': string;
-    '@odata.id': string;
-    id?: string;
-    [key: string]: any;
-  };
+
+  @ApiProperty({ description: 'Resource data containing the changed item details' })
+  @IsObject()
+  @ValidateNested()
+  @Type(() => GraphNotificationResourceDataDto)
+  resourceData: GraphNotificationResourceDataDto;
+
+  @ApiProperty({ description: 'Subscription expiration date-time' })
+  @IsString()
   subscriptionExpirationDateTime: string;
-  // tenantId: string;
+}
+
+/**
+ * Microsoft Graph webhook notification DTO
+ * The value array MUST have class-validator decorators, otherwise
+ * the global ValidationPipe (whitelist:true) strips it from the body
+ */
+export class GraphWebhookNotificationDto {
+  @ApiProperty({ type: [GraphNotificationItemDto], description: 'Array of notification items' })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => GraphNotificationItemDto)
+  value?: GraphNotificationItemDto[];
 }
 
 /**
