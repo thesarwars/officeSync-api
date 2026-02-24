@@ -101,7 +101,14 @@ export class ReminderEventDto {
   targetId?: string;
 
   @IsString()
+  status: string;
+
+  @IsString()
   triggerAt: string;
+
+  @IsOptional()
+  @IsString()
+  createdAt?: string;
 }
 
 /**

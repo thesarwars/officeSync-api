@@ -39,6 +39,14 @@ export class NotificationSettings {
   @ApiProperty({ description: 'Reminder notifications enabled' })
   @IsBoolean()
   reminders: boolean;
+
+  @ApiProperty({ description: 'New comments on files notifications enabled' })
+  @IsBoolean()
+  newCommentsOnFiles: boolean;
+
+  @ApiProperty({ description: 'Workspace plan renewal notifications enabled' })
+  @IsBoolean()
+  workspacePlanRenewal: boolean;
 }
 
 /**
@@ -127,6 +135,23 @@ export class UpdateUserPreferencesDto {
 /**
  * Response DTO for user data
  */
+/**
+ * Team membership info for a user
+ */
+export class UserTeamDto {
+  @ApiProperty({ description: 'Team UUID' })
+  teamId: string;
+
+  @ApiProperty({ description: 'Team name' })
+  teamName: string;
+
+  @ApiProperty({ description: 'Team identifier' })
+  identifier: string;
+
+  @ApiProperty({ description: 'Role in team', enum: ['lead', 'member'] })
+  role: 'lead' | 'member';
+}
+
 export class UserResponseDto {
   @ApiProperty({ description: 'User UUID' })
   id: string;
@@ -148,6 +173,9 @@ export class UserResponseDto {
 
   @ApiProperty({ description: 'User role', enum: UserRole })
   role: 'owner' | 'admin' | 'manager' | 'member';
+
+  @ApiPropertyOptional({ description: 'Team membership info', type: UserTeamDto, nullable: true })
+  team?: UserTeamDto | null;
 
   @ApiProperty({ description: 'Number of projects assigned to this user' })
   assignedProjectsCount: number;

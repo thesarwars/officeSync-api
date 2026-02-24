@@ -38,6 +38,7 @@ export class SettingsService {
   async getProfileSettings(userId: string) {
     const [user] = await this.db
       .select({
+        email: schema.users.email,
         displayName: schema.users.displayName,
         avatarUrl: schema.users.avatarUrl,
       })
@@ -57,6 +58,7 @@ export class SettingsService {
       .where(eq(schema.userPreferences.userId, userId));
 
     return {
+      email: user.email,
       displayName: user.displayName,
       avatarUrl: user.avatarUrl,
       timezone: preferences?.timezone || null,
@@ -131,6 +133,8 @@ export class SettingsService {
       mentionNotifications: dto.mentionNotifications,
       taskAssignmentNotifications: dto.taskAssignmentNotifications,
       projectAssignmentNotifications: dto.projectAssignmentNotifications,
+      newCommentsOnFiles: dto.newCommentsOnFiles,
+      workspacePlanRenewal: dto.workspacePlanRenewal,
     };
 
     if (existing) {
@@ -157,6 +161,7 @@ export class SettingsService {
     const [preferences] = await this.db
       .select({
         showTaskId: schema.tenantPreferences.showTaskId,
+        showTeamIdentifier: schema.tenantPreferences.showTeamIdentifier,
         defaultProjectView: schema.tenantPreferences.defaultProjectView,
         defaultTaskView: schema.tenantPreferences.defaultTaskView,
       })
@@ -175,6 +180,7 @@ export class SettingsService {
       .update(schema.tenantPreferences)
       .set({
         ...(dto.showTaskId !== undefined && { showTaskId: dto.showTaskId }),
+        ...(dto.showTeamIdentifier !== undefined && { showTeamIdentifier: dto.showTeamIdentifier }),
         ...(dto.defaultProjectView && { defaultProjectView: dto.defaultProjectView }),
         ...(dto.defaultTaskView && { defaultTaskView: dto.defaultTaskView }),
       })
@@ -356,24 +362,62 @@ export class SettingsService {
     return statuses;
   }
 
-  async updateProjectStatuses(tenantId: string, statuses: Array<{ id: string; order: number }>) {
-    // Update order for each status in a transaction
-    await this.db.transaction(async (tx) => {
-      for (const status of statuses) {
-        await tx
-          .update(schema.projectStatuses)
-          .set({ order: status.order })
-          .where(
-            and(
-              eq(schema.projectStatuses.id, status.id),
-              eq(schema.projectStatuses.tenantId, tenantId),
-              isNull(schema.projectStatuses.deletedAt),
-            ),
-          );
-      }
-    });
+  async createProjectStatus(tenantId: string, dto: CreateProjectStatusDto) {
+    const [status] = await this.db
+      .insert(schema.projectStatuses)
+      .values({
+        tenantId,
+        name: dto.name,
+        color: dto.color,
+        order: dto.order,
+        isDefault: dto.isDefault ?? false,
+      })
+      .returning();
 
-    return this.getProjectStatuses(tenantId);
+    return status;
+  }
+
+  async updateProjectStatus(tenantId: string, statusId: string, dto: UpdateProjectStatusDto) {
+    const [updated] = await this.db
+      .update(schema.projectStatuses)
+      .set({
+        ...(dto.name && { name: dto.name }),
+        ...(dto.color && { color: dto.color }),
+        ...(dto.order !== undefined && { order: dto.order }),
+        ...(dto.isDefault !== undefined && { isDefault: dto.isDefault }),
+      })
+      .where(
+        and(
+          eq(schema.projectStatuses.id, statusId),
+          eq(schema.projectStatuses.tenantId, tenantId),
+          isNull(schema.projectStatuses.deletedAt),
+        ),
+      )
+      .returning();
+
+    if (!updated) {
+      throw new NotFoundException('Project status not found');
+    }
+
+    return updated;
+  }
+
+  async deleteProjectStatus(tenantId: string, statusId: string) {
+    const [deleted] = await this.db
+      .update(schema.projectStatuses)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(schema.projectStatuses.id, statusId),
+          eq(schema.projectStatuses.tenantId, tenantId),
+          isNull(schema.projectStatuses.deletedAt),
+        ),
+      )
+      .returning();
+
+    if (!deleted) {
+      throw new NotFoundException('Project status not found');
+    }
   }
 
   /**
@@ -397,24 +441,62 @@ export class SettingsService {
     return statuses;
   }
 
-  async updateTaskStatuses(tenantId: string, statuses: Array<{ id: string; order: number }>) {
-    // Update order for each status in a transaction
-    await this.db.transaction(async (tx) => {
-      for (const status of statuses) {
-        await tx
-          .update(schema.taskStatuses)
-          .set({ order: status.order })
-          .where(
-            and(
-              eq(schema.taskStatuses.id, status.id),
-              eq(schema.taskStatuses.tenantId, tenantId),
-              isNull(schema.taskStatuses.deletedAt),
-            ),
-          );
-      }
-    });
+  async createTaskStatus(tenantId: string, dto: CreateTaskStatusDto) {
+    const [status] = await this.db
+      .insert(schema.taskStatuses)
+      .values({
+        tenantId,
+        name: dto.name,
+        color: dto.color,
+        order: dto.order,
+        isDefault: dto.isDefault ?? false,
+      })
+      .returning();
 
-    return this.getTaskStatuses(tenantId);
+    return status;
+  }
+
+  async updateTaskStatus(tenantId: string, statusId: string, dto: UpdateTaskStatusDto) {
+    const [updated] = await this.db
+      .update(schema.taskStatuses)
+      .set({
+        ...(dto.name && { name: dto.name }),
+        ...(dto.color && { color: dto.color }),
+        ...(dto.order !== undefined && { order: dto.order }),
+        ...(dto.isDefault !== undefined && { isDefault: dto.isDefault }),
+      })
+      .where(
+        and(
+          eq(schema.taskStatuses.id, statusId),
+          eq(schema.taskStatuses.tenantId, tenantId),
+          isNull(schema.taskStatuses.deletedAt),
+        ),
+      )
+      .returning();
+
+    if (!updated) {
+      throw new NotFoundException('Task status not found');
+    }
+
+    return updated;
+  }
+
+  async deleteTaskStatus(tenantId: string, statusId: string) {
+    const [deleted] = await this.db
+      .update(schema.taskStatuses)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(schema.taskStatuses.id, statusId),
+          eq(schema.taskStatuses.tenantId, tenantId),
+          isNull(schema.taskStatuses.deletedAt),
+        ),
+      )
+      .returning();
+
+    if (!deleted) {
+      throw new NotFoundException('Task status not found');
+    }
   }
 
   /**
@@ -426,7 +508,8 @@ export class SettingsService {
     const updateTypes = await this.db
       .select()
       .from(schema.projectUpdateTypes)
-      .where(and(eq(schema.projectUpdateTypes.tenantId, tenantId), isNull(schema.projectUpdateTypes.deletedAt)));
+      .where(and(eq(schema.projectUpdateTypes.tenantId, tenantId), isNull(schema.projectUpdateTypes.deletedAt)))
+      .orderBy(schema.projectUpdateTypes.order);
 
     // Auto-create defaults if empty
     if (updateTypes.length === 0) {
@@ -445,6 +528,7 @@ export class SettingsService {
         name: dto.name,
         icon: dto.icon,
         color: dto.color,
+        order: dto.order,
       })
       .returning();
 
@@ -458,6 +542,7 @@ export class SettingsService {
         ...(dto.name && { name: dto.name }),
         ...(dto.icon !== undefined && { icon: dto.icon }),
         ...(dto.color && { color: dto.color }),
+        ...(dto.order !== undefined && { order: dto.order }),
       })
       .where(
         and(

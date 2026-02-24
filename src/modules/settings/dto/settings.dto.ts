@@ -41,6 +41,9 @@ export class UpdateProfileSettingsDto {
 }
 
 export class ProfileSettingsResponseDto {
+  @ApiProperty({ description: 'User email address' })
+  email: string;
+
   @ApiProperty()
   displayName: string;
 
@@ -85,6 +88,16 @@ export class UpdateNotificationSettingsDto {
   @IsBoolean()
   projectAssignmentNotifications?: boolean;
 
+  @ApiPropertyOptional({ description: 'Notify on new comments on files' })
+  @IsOptional()
+  @IsBoolean()
+  newCommentsOnFiles?: boolean;
+
+  @ApiPropertyOptional({ description: 'Notify on workspace plan renewal' })
+  @IsOptional()
+  @IsBoolean()
+  workspacePlanRenewal?: boolean;
+
   @ApiPropertyOptional({
     description: 'Notification settings as JSON object',
     type: Object,
@@ -120,10 +133,15 @@ export enum TaskView {
 }
 
 export class UpdateGeneralSettingsDto {
-  @ApiPropertyOptional({ description: 'Show task identifier in UI' })
+  @ApiPropertyOptional({ description: 'Show/hide unique task ID in UI' })
   @IsOptional()
   @IsBoolean()
   showTaskId?: boolean;
+
+  @ApiPropertyOptional({ description: 'Show/hide team identifier key in UI' })
+  @IsOptional()
+  @IsBoolean()
+  showTeamIdentifier?: boolean;
 
   @ApiPropertyOptional({ description: 'Default project view', enum: ProjectView })
   @IsOptional()
@@ -137,8 +155,11 @@ export class UpdateGeneralSettingsDto {
 }
 
 export class GeneralSettingsResponseDto {
-  @ApiProperty()
+  @ApiProperty({ description: 'Show/hide unique task ID' })
   showTaskId: boolean;
+
+  @ApiProperty({ description: 'Show/hide team identifier key' })
+  showTeamIdentifier: boolean;
 
   @ApiProperty({ enum: ProjectView })
   defaultProjectView: 'list' | 'grid' | 'kanban' | 'gantt';
@@ -459,6 +480,12 @@ export class CreateProjectUpdateTypeDto {
   @IsNotEmpty()
   @IsHexColor()
   color: string;
+
+  @ApiProperty({ description: 'Order/position for sorting' })
+  @IsNotEmpty()
+  @IsInt()
+  @Min(0)
+  order: number;
 }
 
 export class UpdateProjectUpdateTypeDto {
@@ -478,6 +505,12 @@ export class UpdateProjectUpdateTypeDto {
   @IsOptional()
   @IsHexColor()
   color?: string;
+
+  @ApiPropertyOptional({ description: 'Order/position for sorting' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  order?: number;
 }
 
 export class ProjectUpdateTypeResponseDto {
@@ -492,6 +525,9 @@ export class ProjectUpdateTypeResponseDto {
 
   @ApiProperty()
   color: string;
+
+  @ApiProperty()
+  order: number;
 
   @ApiProperty()
   createdAt: Date;

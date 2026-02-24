@@ -240,7 +240,12 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
    * Emit event to user's room
    */
   emitToUser(userId: string, event: string, data: any) {
-    this.server.to(`user:${userId}`).emit(event, data);
+    const room = `user:${userId}`;
+    const sockets = this.server.sockets.adapter.rooms.get(room);
+    if (!sockets || sockets.size === 0) {
+      this.logger.warn(`No active socket for user ${userId} — event "${event}" will not be delivered`);
+    }
+    this.server.to(room).emit(event, data);
   }
 
   /**

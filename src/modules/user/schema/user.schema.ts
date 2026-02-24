@@ -61,6 +61,8 @@ export const userPreferences = pgTable('user_preferences', {
     tasks: boolean;
     calendar: boolean;
     reminders: boolean;
+    newCommentsOnFiles: boolean;
+    workspacePlanRenewal: boolean;
   }>(),
   uiSettings: jsonb('ui_settings').$type<{
     theme?: 'light' | 'dark' | 'system';

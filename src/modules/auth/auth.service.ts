@@ -232,10 +232,13 @@ export class AuthService {
         }
         this.logger.log(`Existing user logged in: ${user.id} (${email})`);
       } else {
+        // Detect timezone from Microsoft mailbox settings
+        const timezone = await this.fetchMailboxTimezone(graphClient);
+
         // New user: create without tenant assignment
-        user = await this.userService.createFromMsProfile(msProfile, null);
+        user = await this.userService.createFromMsProfile(msProfile, null, undefined, timezone);
         isNewUser = true;
-        this.logger.log(`New user created: ${user.id} (${email})`);
+        this.logger.log(`New user created: ${user.id} (${email}), timezone: ${timezone || 'UTC'}`);
       }
 
       // Persist Microsoft tokens
@@ -483,10 +486,18 @@ export class AuthService {
         user = updatedUser;
       }
     } else {
+      // Detect timezone from Microsoft mailbox settings
+      const inviteGraphClient = Client.init({
+        authProvider: (done) => {
+          done(null, tokenResponse.accessToken);
+        },
+      });
+      const timezone = await this.fetchMailboxTimezone(inviteGraphClient);
+
       // Create new user bound to tenant and role
-      user = await this.userService.createFromMsProfile(msProfile, metadata.tenantId || null, tenantRole);
+      user = await this.userService.createFromMsProfile(msProfile, metadata.tenantId || null, tenantRole, timezone);
       isNewUser = true;
-      this.logger.log(`New user created via invitation: ${user.id} (${email})`);
+      this.logger.log(`New user created via invitation: ${user.id} (${email}), timezone: ${timezone || 'UTC'}`);
     }
 
     // Add user to team if specified
@@ -539,6 +550,24 @@ export class AuthService {
       nextPageUrl,
       action: 'invitation',
     };
+  }
+
+  /**
+   * Fetches the user's timezone from Microsoft mailbox settings.
+   * Falls back to undefined if unavailable (caller defaults to 'UTC').
+   */
+  private async fetchMailboxTimezone(graphClient: Client): Promise<string | undefined> {
+    try {
+      const mailboxSettings = await graphClient.api('/me/mailboxSettings/timeZone').get();
+      const tz = mailboxSettings?.value;
+      if (tz && typeof tz === 'string') {
+        this.logger.debug(`Detected mailbox timezone: ${tz}`);
+        return tz;
+      }
+    } catch (error) {
+      this.logger.debug('Could not fetch mailbox timezone, will use UTC as default');
+    }
+    return undefined;
   }
 
   /**

@@ -922,6 +922,44 @@ export class ChatService {
     // Soft delete message
     await this.db.update(chatMessages).set({ deletedAt: new Date() }).where(eq(chatMessages.id, messageId));
 
+    // Update chat's lastMessage fields if the deleted message was the most recent
+    const [nextLatest] = await this.db
+      .select({
+        id: chatMessages.id,
+        body: chatMessages.body,
+        senderId: chatMessages.senderId,
+        createdAt: chatMessages.createdAt,
+      })
+      .from(chatMessages)
+      .where(and(eq(chatMessages.chatId, message.chatId), isNull(chatMessages.deletedAt)))
+      .orderBy(desc(chatMessages.createdAt))
+      .limit(1);
+
+    if (nextLatest) {
+      // There's still a most recent message — update chat preview to it
+      const preview = nextLatest.body.length > 100 ? nextLatest.body.substring(0, 100) + '...' : nextLatest.body;
+      await this.db
+        .update(chats)
+        .set({
+          lastMessageAt: nextLatest.createdAt,
+          lastMessagePreview: preview,
+          lastMessageSenderId: nextLatest.senderId,
+          updatedAt: new Date(),
+        })
+        .where(eq(chats.id, message.chatId));
+    } else {
+      // No messages remain — clear the last message fields
+      await this.db
+        .update(chats)
+        .set({
+          lastMessageAt: null,
+          lastMessagePreview: null,
+          lastMessageSenderId: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(chats.id, message.chatId));
+    }
+
     this.logger.log(`Message deleted: ${messageId}`);
   }
 

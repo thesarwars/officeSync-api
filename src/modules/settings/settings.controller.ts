@@ -16,9 +16,11 @@ import {
   CreateTaskLabelDto,
   UpdateTaskLabelDto,
   TaskLabelResponseDto,
-  UpdateProjectStatusesOrderDto,
+  CreateProjectStatusDto,
+  UpdateProjectStatusDto,
   ProjectStatusResponseDto,
-  UpdateTaskStatusesOrderDto,
+  CreateTaskStatusDto,
+  UpdateTaskStatusDto,
   TaskStatusResponseDto,
   CreateProjectUpdateTypeDto,
   UpdateProjectUpdateTypeDto,
@@ -211,14 +213,37 @@ export class SettingsController {
     return this.service.getProjectStatuses(tenantId);
   }
 
-  @Patch('projects/statuses')
-  @ApiOperation({ summary: 'Update project statuses order' })
-  @ApiResponse({ status: 200, description: 'Project statuses updated', type: [ProjectStatusResponseDto] })
-  async updateProjectStatuses(
+  @Post('projects/statuses')
+  @ApiOperation({ summary: 'Create a project status' })
+  @ApiResponse({ status: 201, description: 'Project status created', type: ProjectStatusResponseDto })
+  async createProjectStatus(
     @CurrentTenant() tenantId: string,
-    @Body() dto: UpdateProjectStatusesOrderDto,
-  ): Promise<ProjectStatusResponseDto[]> {
-    return this.service.updateProjectStatuses(tenantId, dto.statuses);
+    @Body() dto: CreateProjectStatusDto,
+  ): Promise<ProjectStatusResponseDto> {
+    return this.service.createProjectStatus(tenantId, dto);
+  }
+
+  @Patch('projects/statuses/:id')
+  @ApiOperation({ summary: 'Update a project status' })
+  @ApiParam({ name: 'id', description: 'Status UUID' })
+  @ApiResponse({ status: 200, description: 'Project status updated', type: ProjectStatusResponseDto })
+  @ApiResponse({ status: 404, description: 'Status not found' })
+  async updateProjectStatus(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateProjectStatusDto,
+  ): Promise<ProjectStatusResponseDto> {
+    return this.service.updateProjectStatus(tenantId, id, dto);
+  }
+
+  @Delete('projects/statuses/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete a project status' })
+  @ApiParam({ name: 'id', description: 'Status UUID' })
+  @ApiResponse({ status: 204, description: 'Project status deleted' })
+  @ApiResponse({ status: 404, description: 'Status not found' })
+  async deleteProjectStatus(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
+    return this.service.deleteProjectStatus(tenantId, id);
   }
 
   /**
@@ -233,14 +258,37 @@ export class SettingsController {
     return this.service.getTaskStatuses(tenantId);
   }
 
-  @Patch('tasks/statuses')
-  @ApiOperation({ summary: 'Update task statuses order' })
-  @ApiResponse({ status: 200, description: 'Task statuses updated', type: [TaskStatusResponseDto] })
-  async updateTaskStatuses(
+  @Post('tasks/statuses')
+  @ApiOperation({ summary: 'Create a task status' })
+  @ApiResponse({ status: 201, description: 'Task status created', type: TaskStatusResponseDto })
+  async createTaskStatus(
     @CurrentTenant() tenantId: string,
-    @Body() dto: UpdateTaskStatusesOrderDto,
-  ): Promise<TaskStatusResponseDto[]> {
-    return this.service.updateTaskStatuses(tenantId, dto.statuses);
+    @Body() dto: CreateTaskStatusDto,
+  ): Promise<TaskStatusResponseDto> {
+    return this.service.createTaskStatus(tenantId, dto);
+  }
+
+  @Patch('tasks/statuses/:id')
+  @ApiOperation({ summary: 'Update a task status' })
+  @ApiParam({ name: 'id', description: 'Status UUID' })
+  @ApiResponse({ status: 200, description: 'Task status updated', type: TaskStatusResponseDto })
+  @ApiResponse({ status: 404, description: 'Status not found' })
+  async updateTaskStatus(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateTaskStatusDto,
+  ): Promise<TaskStatusResponseDto> {
+    return this.service.updateTaskStatus(tenantId, id, dto);
+  }
+
+  @Delete('tasks/statuses/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete a task status' })
+  @ApiParam({ name: 'id', description: 'Status UUID' })
+  @ApiResponse({ status: 204, description: 'Task status deleted' })
+  @ApiResponse({ status: 404, description: 'Status not found' })
+  async deleteTaskStatus(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
+    return this.service.deleteTaskStatus(tenantId, id);
   }
 
   /**

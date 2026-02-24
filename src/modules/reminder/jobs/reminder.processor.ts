@@ -99,7 +99,9 @@ export class ReminderProcessor extends WorkerHost {
           conversationId: reminder.conversationId || undefined,
           targetType: reminder.targetType || undefined,
           targetId: reminder.targetId || undefined,
+          status: 'skipped',
           triggerAt: reminder.triggerAt.toISOString(),
+          createdAt: reminder.createdAt.toISOString(),
         };
 
         try {
@@ -142,7 +144,9 @@ export class ReminderProcessor extends WorkerHost {
         conversationId: reminder.conversationId || undefined,
         targetType: reminder.targetType || undefined,
         targetId: reminder.targetId || undefined,
+        status: 'completed',
         triggerAt: reminder.triggerAt.toISOString(),
+        createdAt: reminder.createdAt.toISOString(),
       };
 
       try {

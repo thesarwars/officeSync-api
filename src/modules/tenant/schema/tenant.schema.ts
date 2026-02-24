@@ -61,6 +61,7 @@ export const tenantPreferences = pgTable('tenant_preferences', {
     .unique()
     .references(() => tenants.id, { onDelete: 'cascade' }),
   showTaskId: boolean('show_task_id').notNull().default(true),
+  showTeamIdentifier: boolean('show_team_identifier').notNull().default(true),
   defaultProjectView: projectViewEnum('default_project_view').notNull().default('list'),
   defaultTaskView: taskViewEnum('default_task_view').notNull().default('kanban'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

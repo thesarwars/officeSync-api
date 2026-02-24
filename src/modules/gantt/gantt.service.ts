@@ -403,8 +403,24 @@ export class GanttService {
       });
     }
 
-    // Build response with single task
+    // Fetch subtasks for this task
+    const subtasksData = await this.db
+      .select({
+        taskId: tasks.id,
+        name: tasks.name,
+        statusName: taskStatuses.name,
+        statusColor: taskStatuses.color,
+        startDate: tasks.startDate,
+        endDate: tasks.endDate,
+      })
+      .from(tasks)
+      .leftJoin(taskStatuses, and(eq(tasks.statusId, taskStatuses.id), isNull(taskStatuses.deletedAt)))
+      .where(and(eq(tasks.parentTaskId, taskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)));
+
+    // Build response with parent task + subtasks
     const tasksList: GanttTaskResponseDto[] = [];
+
+    // Add parent task
     if (taskData.startDate) {
       const endDate = taskData.endDate || new Date().toISOString().split('T')[0];
       tasksList.push({
@@ -415,6 +431,21 @@ export class GanttService {
         startTime: new Date(`${taskData.startDate}T00:00:00Z`),
         endTime: new Date(`${endDate}T23:59:59Z`),
       });
+    }
+
+    // Add subtasks
+    for (const subtask of subtasksData) {
+      if (subtask.startDate) {
+        const endDate = subtask.endDate || new Date().toISOString().split('T')[0];
+        tasksList.push({
+          taskId: subtask.taskId,
+          name: subtask.name,
+          status: subtask.statusName || 'No Status',
+          color: subtask.statusColor || '#808080',
+          startTime: new Date(`${subtask.startDate}T00:00:00Z`),
+          endTime: new Date(`${endDate}T23:59:59Z`),
+        });
+      }
     }
 
     // Fetch project details if task has a project

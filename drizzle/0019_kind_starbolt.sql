@@ -1,0 +1,1 @@
+ALTER TABLE "project_update_types" ADD COLUMN "order" integer DEFAULT 0 NOT NULL;

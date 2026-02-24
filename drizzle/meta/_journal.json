@@ -127,6 +127,20 @@
       "when": 1771957817888,
       "tag": "0017_classy_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1771969842443,
+      "tag": "0018_fresh_rafael_vega",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1771971639972,
+      "tag": "0019_kind_starbolt",
+      "breakpoints": true
     }
   ]
 }

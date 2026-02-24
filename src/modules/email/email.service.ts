@@ -28,6 +28,8 @@ import {
 } from './dto/email.dto';
 import { TokenProviderType, TokenService } from '../token/token.service';
 import { ReminderService } from '../reminder/reminder.service';
+import { FileService } from '../file/file.service';
+import { Readable } from 'stream';
 
 /**
  * Email Service
@@ -41,6 +43,7 @@ export class EmailService {
     @Inject(DRIZZLE_CLIENT) private db: Database,
     private tokenService: TokenService,
     private reminderService: ReminderService,
+    private fileService: FileService,
   ) {}
 
   /**
@@ -380,6 +383,11 @@ export class EmailService {
       // Step 2: Create draft
       // Since Graph API sendMail doesn't return the message, creating a draft first will help to get the message ID and details
       const draft = await graphClient.api('/me/messages').post(message);
+
+      // Step 2.5: Attach files if attachmentIds provided
+      if (emailDto.attachmentIds && emailDto.attachmentIds.length > 0) {
+        await this.attachFilesToDraft(graphClient, draft.id, emailDto.attachmentIds, tenantId);
+      }
 
       // Step 3: Send draft (must pass `{}` to satisfy typings)
       await graphClient.api(`/me/messages/${draft.id}/send`).post({});
@@ -939,6 +947,49 @@ export class EmailService {
       this.logger.warn(`Failed to fetch message by internetMessageId: ${internetMessageId}`, error);
       return null;
     }
+  }
+
+  /**
+   * Attach files from storage to a Graph API draft message
+   * Downloads each file from S3/local storage and uploads as a Graph API file attachment
+   */
+  private async attachFilesToDraft(
+    graphClient: Client,
+    draftId: string,
+    attachmentIds: string[],
+    tenantId: string,
+  ): Promise<void> {
+    for (const fileId of attachmentIds) {
+      try {
+        const { stream, file } = await this.fileService.downloadFile(fileId, tenantId);
+        const buffer = await this.streamToBuffer(stream as Readable);
+
+        const attachment = {
+          '@odata.type': '#microsoft.graph.fileAttachment',
+          name: file.originalName || 'attachment',
+          contentType: file.mimeType || 'application/octet-stream',
+          contentBytes: buffer.toString('base64'),
+        };
+
+        await graphClient.api(`/me/messages/${draftId}/attachments`).post(attachment);
+        this.logger.debug(`Attached file ${fileId} (${file.originalName}) to draft ${draftId}`);
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.error(`Failed to attach file ${fileId} to draft: ${message}`);
+        throw new BadRequestException(`Failed to attach file ${fileId}: ${message}`);
+      }
+    }
+  }
+
+  /**
+   * Convert a readable stream to a Buffer
+   */
+  private async streamToBuffer(stream: Readable): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
   }
 
   /**

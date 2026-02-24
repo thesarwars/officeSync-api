@@ -7,6 +7,7 @@ import { users, userPreferences, User, UserPreferences, InsertUser } from './sch
 import { UpdateUserDto, UpdateUserPreferencesDto, UserRole, UserResponseDto } from './dto/user.dto';
 import { projects } from '../project/schema/project.schema';
 import { tasks } from '../task/schema/task.schema';
+import { teamMembers, teams } from '../team/schema/team.schema';
 
 /**
  * User Service
@@ -193,6 +194,8 @@ export class UserService {
       tasks: true,
       calendar: true,
       reminders: true,
+      newCommentsOnFiles: true,
+      workspacePlanRenewal: true,
     };
 
     const defaultUISettings = {
@@ -351,6 +354,7 @@ export class UserService {
     },
     tenantId: string | null = null,
     role: UserRole = UserRole.OWNER,
+    timezone?: string,
   ): Promise<User> {
     const email = msProfile.mail || msProfile.userPrincipalName;
 
@@ -372,6 +376,34 @@ export class UserService {
       throw new BadRequestException('Failed to create user');
     }
 
+    // Create default user preferences with timezone on user creation (one-time)
+    try {
+      await this.db.insert(userPreferences).values({
+        userId: newUser.id,
+        timezone: timezone || 'UTC',
+        notifications: {
+          email: true,
+          push: true,
+          mentions: true,
+          tasks: true,
+          calendar: true,
+          reminders: true,
+          newCommentsOnFiles: true,
+          workspacePlanRenewal: true,
+        },
+        uiSettings: {
+          theme: 'system',
+          language: 'en',
+          dateFormat: 'MM/DD/YYYY',
+          timeFormat: '12h',
+        },
+      });
+      this.logger.log(`Default preferences created for user: ${newUser.id}`);
+    } catch (prefError) {
+      this.logger.warn(`Failed to create default preferences for user ${newUser.id}: ${prefError}`);
+      // Non-critical - preferences will be lazily created on first access
+    }
+
     this.logger.log(`User created successfully: ${newUser.id}`);
     return newUser;
   }
@@ -382,7 +414,7 @@ export class UserService {
    * Transform user to DTO with assignment counts (single user)
    */
   async transformToDto(user: User): Promise<UserResponseDto> {
-    const [[projectCountResult], [taskCountResult]] = await Promise.all([
+    const [[projectCountResult], [taskCountResult], teamMembership] = await Promise.all([
       // Count projects where user is in assignees array or is lead
       this.db
         .select({ count: sql<number>`count(*)::int` })
@@ -399,7 +431,22 @@ export class UserService {
         .select({ count: sql<number>`count(*)::int` })
         .from(tasks)
         .where(and(sql`${tasks.assignees} @> ARRAY[${user.id}]::uuid[]`, isNull(tasks.deletedAt))),
+
+      // Get team membership
+      this.db
+        .select({
+          teamId: teams.id,
+          teamName: teams.name,
+          identifier: teams.identifier,
+          role: teamMembers.role,
+        })
+        .from(teamMembers)
+        .innerJoin(teams, eq(teamMembers.teamId, teams.id))
+        .where(and(eq(teamMembers.userId, user.id), isNull(teamMembers.deletedAt), isNull(teams.deletedAt)))
+        .limit(1),
     ]);
+
+    const team = teamMembership.length > 0 ? teamMembership[0] : null;
 
     return {
       id: user.id,
@@ -409,6 +456,7 @@ export class UserService {
       displayName: user.displayName,
       avatarUrl: user.avatarUrl,
       role: user.role,
+      team,
       assignedProjectsCount: projectCountResult?.count || 0,
       assignedTasksCount: taskCountResult?.count || 0,
       lastSeenAt: user.lastSeenAt,
@@ -485,7 +533,36 @@ export class UserService {
         .then((results) => new Map(results.map((r) => [r.userId, r.count]))),
     ]);
 
-    // Transform all users with cached counts
+    // Batch fetch team memberships for all users
+    const teamMemberships = await this.db
+      .select({
+        userId: teamMembers.userId,
+        teamId: teams.id,
+        teamName: teams.name,
+        identifier: teams.identifier,
+        role: teamMembers.role,
+      })
+      .from(teamMembers)
+      .innerJoin(teams, eq(teamMembers.teamId, teams.id))
+      .where(and(inArray(teamMembers.userId, userIds), isNull(teamMembers.deletedAt), isNull(teams.deletedAt)));
+
+    // Build a map of userId -> first team membership
+    const teamMap = new Map<
+      string,
+      { teamId: string; teamName: string; identifier: string; role: 'lead' | 'member' }
+    >();
+    for (const tm of teamMemberships) {
+      if (!teamMap.has(tm.userId)) {
+        teamMap.set(tm.userId, {
+          teamId: tm.teamId,
+          teamName: tm.teamName,
+          identifier: tm.identifier,
+          role: tm.role,
+        });
+      }
+    }
+
+    // Transform all users with cached counts and team info
     return users.map((user) => ({
       id: user.id,
       tenantId: user.tenantId,
@@ -494,6 +571,7 @@ export class UserService {
       displayName: user.displayName,
       avatarUrl: user.avatarUrl,
       role: user.role,
+      team: teamMap.get(user.id) || null,
       assignedProjectsCount: projectCounts.get(user.id) || 0,
       assignedTasksCount: taskCounts.get(user.id) || 0,
       lastSeenAt: user.lastSeenAt,

@@ -45,6 +45,7 @@ export const projectUpdateTypes = pgTable('project_update_types', {
   name: text('name').notNull(),
   icon: text('icon'),
   color: text('color').notNull(),
+  order: integer('order').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()

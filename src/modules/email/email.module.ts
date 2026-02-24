@@ -5,6 +5,7 @@ import { DatabaseModule } from '../../core/db';
 import { IntegrationModule } from '../integration/integration.module';
 import { TokenModule } from '../token/token.module';
 import { ReminderModule } from '../reminder/reminder.module';
+import { FileModule } from '../file/file.module';
 
 /**
  * Email Module
@@ -15,7 +16,7 @@ import { ReminderModule } from '../reminder/reminder.module';
  * - IntegrationModule: For Graph API access tokens
  */
 @Module({
-  imports: [DatabaseModule, forwardRef(() => IntegrationModule), TokenModule, ReminderModule],
+  imports: [DatabaseModule, forwardRef(() => IntegrationModule), TokenModule, ReminderModule, FileModule],
   controllers: [EmailController],
   providers: [EmailService],
   exports: [EmailService],

@@ -1,0 +1,1 @@
+ALTER TABLE "tenant_preferences" ADD COLUMN "show_team_identifier" boolean DEFAULT true NOT NULL;
