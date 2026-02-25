@@ -42,6 +42,7 @@ import { taskLabelToggles } from '../settings/schema/toggles.schema';
 import { TimelineLoggerService } from '../project/timeline-logger.service';
 
 interface QueryParams {
+  parentOnly?: boolean;
   search?: string;
   statusId?: string;
   priority?: string;
@@ -270,6 +271,11 @@ export class TaskService {
 
     if (projectId) {
       conditions.push(eq(tasks.projectId, projectId));
+    }
+
+    // Filter to parent tasks only (exclude sub-tasks)
+    if (queryParams?.parentOnly) {
+      conditions.push(isNull(tasks.parentTaskId));
     }
 
     // Add search filter if provided (searches name and taskIdentifier)
