@@ -324,6 +324,44 @@ export class ReplyEmailDto {
   @IsOptional()
   @IsBoolean()
   replyAll?: boolean;
+
+  @ApiPropertyOptional({ type: [EmailRecipientDto], description: 'Additional recipients to add to the reply' })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => EmailRecipientDto)
+  toRecipients?: EmailRecipientDto[];
+
+  @ApiPropertyOptional({ type: [EmailRecipientDto], description: 'CC recipients to add to the reply' })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => EmailRecipientDto)
+  ccRecipients?: EmailRecipientDto[];
+
+  @ApiPropertyOptional({ type: [EmailRecipientDto], description: 'BCC recipients to add to the reply' })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => EmailRecipientDto)
+  bccRecipients?: EmailRecipientDto[];
+
+  @ApiPropertyOptional({ type: [String], description: 'File IDs from storage to attach to the reply' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  attachmentIds?: string[];
+
+  @ApiPropertyOptional({ type: SetFollowUpDto, description: 'Set a follow-up reminder on the reply' })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SetFollowUpDto)
+  followUpReminder?: SetFollowUpDto;
+
+  @ApiPropertyOptional({ type: String, description: 'Task ID to link the reply message to' })
+  @IsOptional()
+  @IsString()
+  taskId?: string;
 }
 
 /**

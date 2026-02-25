@@ -141,10 +141,11 @@ export class EmailController {
   })
   async replyToEmail(
     @CurrentUser() user: UserPayload,
+    @CurrentTenant() tenantId: string,
     @Param('id') messageId: string,
     @Body() replyDto: ReplyEmailDto,
   ): Promise<void> {
-    return this.service.replyToEmail(user.id, messageId, replyDto);
+    return this.service.replyToEmail(user.id, tenantId, messageId, replyDto);
   }
 
   /**

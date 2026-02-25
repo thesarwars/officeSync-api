@@ -450,19 +450,97 @@ export class EmailService {
 
   /**
    * Reply to email
+   * Uses the create-reply-draft → modify → attach → send pattern for full feature support.
+   * Supports additional recipients, CC/BCC, attachments, follow-up reminders, and task linking.
    */
-  async replyToEmail(userId: string, messageId: string, replyDto: ReplyEmailDto): Promise<void> {
+  async replyToEmail(userId: string, tenantId: string, messageId: string, replyDto: ReplyEmailDto): Promise<void> {
     const graphClient = await this.getGraphClient(userId);
 
     try {
-      const endpoint = replyDto.replyAll ? `/me/messages/${messageId}/replyAll` : `/me/messages/${messageId}/reply`;
+      // Step 1: Create reply draft via createReply or createReplyAll
+      const createEndpoint = replyDto.replyAll
+        ? `/me/messages/${messageId}/createReplyAll`
+        : `/me/messages/${messageId}/createReply`;
 
-      await graphClient.api(endpoint).post({
-        comment: replyDto.body,
-      });
-    } catch (error) {
-      this.logger.error('Failed to reply to email', error);
-      throw new BadRequestException('Failed to reply to email');
+      const draft = await graphClient.api(createEndpoint).post({});
+
+      // Step 2: Build patch payload with body and optional additional recipients
+      const patch: Record<string, unknown> = {
+        body: {
+          contentType: replyDto.bodyType || 'HTML',
+          content: replyDto.body,
+        },
+      };
+
+      // Merge additional toRecipients with draft's existing toRecipients
+      if (replyDto.toRecipients?.length) {
+        const existingTo = (draft.toRecipients || []).map((r: Record<string, Record<string, string>>) => ({
+          emailAddress: { address: r.emailAddress.address, name: r.emailAddress.name },
+        }));
+        const additionalTo = replyDto.toRecipients.map((r) => ({
+          emailAddress: { address: r.email, name: r.name },
+        }));
+        patch.toRecipients = [...existingTo, ...additionalTo];
+      }
+
+      // Merge additional ccRecipients with draft's existing ccRecipients
+      if (replyDto.ccRecipients?.length) {
+        const existingCc = (draft.ccRecipients || []).map((r: Record<string, Record<string, string>>) => ({
+          emailAddress: { address: r.emailAddress.address, name: r.emailAddress.name },
+        }));
+        const additionalCc = replyDto.ccRecipients.map((r) => ({
+          emailAddress: { address: r.email, name: r.name },
+        }));
+        patch.ccRecipients = [...existingCc, ...additionalCc];
+      }
+
+      // Set bccRecipients (drafts typically don't carry existing BCC)
+      if (replyDto.bccRecipients?.length) {
+        patch.bccRecipients = replyDto.bccRecipients.map((r) => ({
+          emailAddress: { address: r.email, name: r.name },
+        }));
+      }
+
+      // Step 3: Patch the draft
+      await graphClient.api(`/me/messages/${draft.id}`).patch(patch);
+
+      // Step 4: Attach files if provided
+      if (replyDto.attachmentIds?.length) {
+        await this.attachFilesToDraft(graphClient, draft.id, replyDto.attachmentIds, tenantId);
+      }
+
+      // Step 5: Send the reply
+      await graphClient.api(`/me/messages/${draft.id}/send`).post({});
+
+      // Step 6: Set follow-up reminder if requested (non-critical)
+      if (replyDto.followUpReminder) {
+        try {
+          await this.setFollowUp(
+            userId,
+            tenantId,
+            draft.id,
+            replyDto.followUpReminder,
+            draft.conversationId,
+            draft.subject,
+          );
+        } catch (error) {
+          this.logger.error('Failed to set follow-up after reply', error);
+        }
+      }
+
+      // Step 7: Link to task if taskId provided (non-critical)
+      if (replyDto.taskId) {
+        try {
+          await this.linkEmailToTask(replyDto.taskId, draft.id, draft.subject, userId);
+          this.logger.log(`Reply message linked to task ${replyDto.taskId}`);
+        } catch (error) {
+          this.logger.error(`Failed to link reply to task ${replyDto.taskId}`, error);
+        }
+      }
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Failed to reply to email: ${message}`, error instanceof Error ? error.stack : undefined);
+      throw new BadRequestException(message || 'Failed to reply to email');
     }
   }
 
