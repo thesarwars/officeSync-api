@@ -363,6 +363,30 @@ export class TaskService {
   }
 
   /**
+   * Validate that a task is either the parent itself or a direct sub-task of the parent.
+   * Returns the validated task's raw record for further use.
+   */
+  async validateTaskBelongsToParent(tenantId: string, parentTaskId: string, taskId: string): Promise<Task> {
+    // If same ID, just verify the task exists
+    const [task] = await this.db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, taskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)))
+      .limit(1);
+
+    if (!task) {
+      throw new NotFoundException('Task not found');
+    }
+
+    // If taskId !== parentTaskId, it must be a direct sub-task
+    if (taskId !== parentTaskId && task.parentTaskId !== parentTaskId) {
+      throw new BadRequestException('Task does not belong to the specified parent task');
+    }
+
+    return task;
+  }
+
+  /**
    * Get all sub-tasks of a parent task
    */
   async findSubTasks(tenantId: string, parentTaskId: string): Promise<TaskResponseDto[]> {

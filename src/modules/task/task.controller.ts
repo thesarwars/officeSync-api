@@ -597,14 +597,14 @@ export class TaskController {
     summary: 'Update task duration',
     description: 'Update task start and/or end date directly in tasks table',
   })
-  @ApiParam({ name: 'id', description: 'Task UUID (parent - must match taskId)' })
-  @ApiParam({ name: 'taskId', description: 'Task UUID to update' })
+  @ApiParam({ name: 'id', description: 'Parent task UUID (gantt scope)' })
+  @ApiParam({ name: 'taskId', description: 'Task or sub-task UUID to update' })
   @ApiResponse({
     status: 200,
     description: 'Task duration updated successfully',
     type: GanttTaskResponseDto,
   })
-  @ApiResponse({ status: 400, description: 'Invalid input or task mismatch' })
+  @ApiResponse({ status: 400, description: 'Invalid input or task does not belong to parent' })
   @ApiResponse({ status: 404, description: 'Task not found' })
   async updateTaskDuration(
     @CurrentTenant() tenantId: string,
@@ -613,13 +613,9 @@ export class TaskController {
     @Param('taskId', ParseUUIDPipe) taskId: string,
     @Body() dto: UpdateGanttTaskDurationDto,
   ): Promise<GanttTaskResponseDto> {
-    // Ensure the parent id matches the taskId for task gantt
-    if (id !== taskId) {
-      throw new BadRequestException('Task ID mismatch');
-    }
-    // Get the task to retrieve its projectId
-    const task = await this.service.findOne(tenantId, taskId);
-    return this.ganttService.updateTaskDuration(tenantId, task.project?.id || null, taskId, dto);
+    // Validate taskId is either the parent itself or a direct sub-task
+    const task = await this.service.validateTaskBelongsToParent(tenantId, id, taskId);
+    return this.ganttService.updateTaskDuration(tenantId, task.projectId || null, taskId, dto);
   }
 
   /**

@@ -103,6 +103,9 @@ export class GanttTaskResponseDto {
 
   @ApiProperty({ example: '2026-01-20T17:00:00Z' })
   endTime: Date;
+
+  @ApiProperty({ description: 'Whether this task is a sub-task of another task', example: false })
+  isSubTask: boolean;
 }
 
 /**

@@ -65,6 +65,7 @@ export class GanttService {
       .select({
         taskId: tasks.id,
         name: tasks.name,
+        parentTaskId: tasks.parentTaskId,
         statusName: taskStatuses.name,
         statusColor: taskStatuses.color,
         startDate: tasks.startDate,
@@ -134,6 +135,7 @@ export class GanttService {
             color: task.statusColor || '#808080',
             startTime: new Date(`${task.startDate}T00:00:00Z`),
             endTime: new Date(`${endDate}T23:59:59Z`),
+            isSubTask: !!task.parentTaskId,
           };
         }),
       labels: Array.from(labelsMap.values()),
@@ -204,6 +206,7 @@ export class GanttService {
       .select({
         taskId: tasks.id,
         name: tasks.name,
+        parentTaskId: tasks.parentTaskId,
         statusName: taskStatuses.name,
         statusColor: taskStatuses.color,
         startDate: tasks.startDate,
@@ -220,6 +223,7 @@ export class GanttService {
       color: taskData.statusColor || '#808080',
       startTime: new Date(`${taskData.startDate}T00:00:00Z`),
       endTime: new Date(`${taskData.endDate}T23:59:59Z`),
+      isSubTask: !!taskData.parentTaskId,
     };
   }
 
@@ -430,6 +434,7 @@ export class GanttService {
         color: taskData.statusColor || '#808080',
         startTime: new Date(`${taskData.startDate}T00:00:00Z`),
         endTime: new Date(`${endDate}T23:59:59Z`),
+        isSubTask: false,
       });
     }
 
@@ -444,6 +449,7 @@ export class GanttService {
           color: subtask.statusColor || '#808080',
           startTime: new Date(`${subtask.startDate}T00:00:00Z`),
           endTime: new Date(`${endDate}T23:59:59Z`),
+          isSubTask: true,
         });
       }
     }
