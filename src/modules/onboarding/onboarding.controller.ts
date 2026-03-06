@@ -1,10 +1,13 @@
-import { Controller, Post, Get, Body, HttpCode, HttpStatus, BadRequestException } from '@nestjs/common';
+import { Controller, Post, Get, Body, HttpCode, HttpStatus, BadRequestException, Logger } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { OnboardingService } from './onboarding.service';
+import { AuthService } from '../auth/auth.service';
+import { UserService } from '../user/user.service';
 import { CurrentUser, SkipTenantGuard } from '../../common/decorators';
 import type { UserPayload } from '../auth/dto/auth.dto';
 import {
   SetupTenantDto,
+  SetupTenantResponseDto,
   CreateTeamDto,
   SendInvitesDto,
   OnboardingStatusDto,
@@ -18,26 +21,49 @@ import {
  * Note: All onboarding routes require JWT authentication but skip tenant validation
  * since users are setting up their tenant during this process.
  * Uses @SkipTenantGuard() to bypass TenantGuard while keeping JwtAuthGuard active.
+ *
+ * Because the JWT issued at signup has tenantId=null, steps 2-4 and getStatus
+ * resolve the tenantId from the database when missing from the token.
  */
 @ApiTags('Onboarding')
 @Controller('onboarding')
 @ApiBearerAuth()
 export class OnboardingController {
-  constructor(private readonly service: OnboardingService) {}
+  private readonly logger = new Logger(OnboardingController.name);
+
+  constructor(
+    private readonly service: OnboardingService,
+    private readonly authService: AuthService,
+    private readonly userService: UserService,
+  ) {}
+
+  /**
+   * Resolve tenantId from the JWT token, falling back to a DB lookup.
+   * Returns null if the user genuinely has no tenant yet.
+   */
+  private async resolveTenantId(user: UserPayload): Promise<string | null> {
+    if (user.tenantId) {
+      return user.tenantId;
+    }
+    return this.userService.getUserTenantId(user.id);
+  }
 
   /**
    * Step 1: Setup organization details (REQUIRED)
+   * Returns fresh JWT tokens so the client immediately has the new tenantId.
    */
   @SkipTenantGuard()
   @Post('tenant')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Setup organization details',
-    description: 'First step of onboarding - configure tenant information. Required step.',
+    description:
+      'First step of onboarding - configure tenant information. Returns fresh JWT tokens containing the new tenantId.',
   })
   @ApiResponse({
     status: 200,
-    description: 'Tenant updated successfully',
+    description: 'Tenant created and fresh tokens issued',
+    type: SetupTenantResponseDto,
   })
   @ApiResponse({
     status: 400,
@@ -47,12 +73,36 @@ export class OnboardingController {
     status: 401,
     description: 'Unauthorized',
   })
-  async setupTenant(@CurrentUser() user: UserPayload, @Body() dto: SetupTenantDto) {
-    // Ensure user doesn't already have a tenant
-    if (user.tenantId) {
+  async setupTenant(@CurrentUser() user: UserPayload, @Body() dto: SetupTenantDto): Promise<SetupTenantResponseDto> {
+    // Ensure user doesn't already have a tenant (check DB too, not just stale JWT)
+    const existingTenantId = await this.resolveTenantId(user);
+    if (existingTenantId) {
       throw new BadRequestException('Company has already initiated.');
     }
-    return this.service.setupTenant(user.id, dto);
+
+    const tenant = await this.service.setupTenant(user.id, dto);
+
+    // Issue fresh JWT tokens with the new tenantId baked in
+    const tokens = this.authService.generateTokens({
+      id: user.id,
+      tenantId: tenant.id,
+      email: user.email,
+      displayName: user.displayName,
+      role: 'owner',
+      msUserId: user.msUserId,
+    });
+
+    return {
+      tenant: {
+        id: tenant.id,
+        name: tenant.name,
+        companyType: tenant.companyType,
+        teamSize: tenant.teamSize,
+      },
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expiresIn: tokens.expiresIn,
+    };
   }
 
   /**
@@ -77,10 +127,11 @@ export class OnboardingController {
     description: 'Unauthorized',
   })
   async createTeam(@CurrentUser() user: UserPayload, @Body() dto: CreateTeamDto) {
-    if (!user.tenantId) {
+    const tenantId = await this.resolveTenantId(user);
+    if (!tenantId) {
       throw new BadRequestException('You must complete step 1 (Setup Organization) before creating a team');
     }
-    return this.service.createInitialTeam(user, dto);
+    return this.service.createInitialTeam({ ...user, tenantId }, dto);
   }
 
   /**
@@ -106,10 +157,11 @@ export class OnboardingController {
     description: 'Unauthorized',
   })
   async inviteMembers(@CurrentUser() user: UserPayload, @Body() dto: SendInvitesDto) {
-    if (!user.tenantId) {
+    const tenantId = await this.resolveTenantId(user);
+    if (!tenantId) {
       throw new BadRequestException('You must complete step 1 (Setup Organization) before inviting members');
     }
-    return this.service.inviteMembers(user, dto);
+    return this.service.inviteMembers({ ...user, tenantId }, dto);
   }
 
   /**
@@ -135,10 +187,11 @@ export class OnboardingController {
     description: 'Unauthorized',
   })
   async startTrial(@CurrentUser() user: UserPayload): Promise<TrialResponseDto> {
-    if (!user.tenantId) {
+    const tenantId = await this.resolveTenantId(user);
+    if (!tenantId) {
       throw new BadRequestException('You must complete step 1 (Setup Organization) before starting trial');
     }
-    return this.service.startTrial(user.tenantId);
+    return this.service.startTrial(tenantId);
   }
 
   /**
@@ -160,8 +213,9 @@ export class OnboardingController {
     description: 'Unauthorized',
   })
   async getStatus(@CurrentUser() user: UserPayload): Promise<OnboardingStatusDto> {
-    if (!user.tenantId) {
-      // If no tenant, return empty/incomplete status
+    const tenantId = await this.resolveTenantId(user);
+
+    if (!tenantId) {
       return {
         completed: false,
         steps: {
@@ -172,6 +226,7 @@ export class OnboardingController {
         },
       };
     }
-    return this.service.getOnboardingStatus(user.tenantId);
+
+    return this.service.getOnboardingStatus(tenantId);
   }
 }

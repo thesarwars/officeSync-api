@@ -1,123 +1,38 @@
 import { createParamDecorator, ExecutionContext, SetMetadata } from '@nestjs/common';
-import { ModuleRef } from '@nestjs/core';
 import { JwtPayload } from '../interfaces/jwt-payload.interface';
-import { UserService } from '../../modules/user/user.service';
 
 /**
  * CurrentUser decorator
  *
- * Extracts the authenticated user from the request. For new users during onboarding,
- * their JWT token may have a stale tenantId (null). In those cases, this decorator
- * automatically fetches the current tenant from the database.
- *
- * The result is cached on the request object to avoid multiple database calls within
- * the same request lifecycle. Each HTTP request has its own isolated cache.
+ * Extracts the authenticated user from the request object (populated by JwtAuthGuard).
+ * For non-skipped routes, TenantGuard enriches user.tenantId from DB when the JWT is stale.
+ * For @SkipTenantGuard() routes (e.g. onboarding), the controller must handle missing tenantId.
  *
  * @example
  * async getProfile(@CurrentUser() user: UserPayload) {
- *   // user.tenantId will be populated even if JWT token is stale
+ *   // user.tenantId may be null for new users during onboarding
  * }
  */
-export const CurrentUser = createParamDecorator(async (data: unknown, ctx: ExecutionContext): Promise<JwtPayload> => {
-  const request = ctx.switchToHttp().getRequest<Request & { user?: JwtPayload; _enrichedUser?: JwtPayload }>();
-  const user = request.user as JwtPayload;
-
-  if (!user) {
-    return user;
-  }
-
-  // Most requests already have tenantId in the token - return immediately
-  if (user.tenantId) {
-    return user;
-  }
-
-  // For new users without a tenant yet, check if we've already fetched it in this request
-  if (request._enrichedUser && request._enrichedUser.id === user.id) {
-    return request._enrichedUser;
-  }
-
-  // Fetch the user's current tenant from the database
-  try {
-    const app = ctx.switchToHttp().getRequest().app;
-    const moduleRef = app.get(ModuleRef, { strict: false });
-    const userService = await moduleRef.resolve(UserService);
-    const freshTenantId = await userService.getUserTenantId(user.id);
-
-    if (freshTenantId) {
-      // Cache it on the request to avoid fetching again
-      request._enrichedUser = { ...user, tenantId: freshTenantId };
-      return request._enrichedUser;
-    }
-  } catch {
-    // If something goes wrong, just return the user as-is
-  }
-
-  return user;
+export const CurrentUser = createParamDecorator((data: unknown, ctx: ExecutionContext): JwtPayload => {
+  const request = ctx.switchToHttp().getRequest<Request & { user?: JwtPayload }>();
+  return request.user as JwtPayload;
 });
 
 /**
  * CurrentTenant decorator
  *
- * Extracts the tenant ID from the request context. For new users during onboarding,
- * their JWT token may not have a tenant yet. In those cases, this decorator fetches
- * the current tenant from the database.
- *
- * The result is cached on the request object to avoid multiple database calls. Each
- * HTTP request has its own isolated cache, so there's no cross-user data leakage.
+ * Extracts the tenant ID from the request context. TenantGuard populates request.tenantId
+ * for all non-skipped routes. For @SkipTenantGuard() routes, this may return undefined.
  *
  * @example
  * async listProjects(@CurrentTenant() tenantId: string) {
- *   // tenantId will be populated even if user just created their tenant
+ *   // tenantId is guaranteed for routes without @SkipTenantGuard()
  * }
  */
-export const CurrentTenant = createParamDecorator(
-  async (data: unknown, ctx: ExecutionContext): Promise<string | undefined> => {
-    const request = ctx
-      .switchToHttp()
-      .getRequest<
-        Request & { tenantId?: string; user?: JwtPayload; _enrichedTenant?: string; _enrichedTenantUserId?: string }
-      >();
-
-    // Check if tenantId is already available
-    if (request.tenantId) {
-      return request.tenantId;
-    }
-    if (request.user?.tenantId) {
-      return request.user.tenantId;
-    }
-
-    // No tenant in the request - likely a new user during onboarding
-    const user = request.user;
-    if (!user) {
-      return undefined;
-    }
-
-    // Check if we've already fetched it in this request
-    if (request._enrichedTenant && request._enrichedTenantUserId === user.id) {
-      return request._enrichedTenant;
-    }
-
-    // Fetch the user's current tenant from the database
-    try {
-      const app = ctx.switchToHttp().getRequest().app;
-      const moduleRef = app.get(ModuleRef, { strict: false });
-      const userService = await moduleRef.resolve(UserService);
-      const freshTenantId = await userService.getUserTenantId(user.id);
-
-      if (freshTenantId) {
-        // Cache it on the request with the user ID for validation
-        request._enrichedTenant = freshTenantId;
-        request._enrichedTenantUserId = user.id;
-        request.tenantId = freshTenantId;
-        return freshTenantId;
-      }
-    } catch {
-      // If something goes wrong, gracefully return undefined
-    }
-
-    return undefined;
-  },
-);
+export const CurrentTenant = createParamDecorator((data: unknown, ctx: ExecutionContext): string | undefined => {
+  const request = ctx.switchToHttp().getRequest<Request & { tenantId?: string; user?: JwtPayload }>();
+  return request.tenantId ?? request.user?.tenantId;
+});
 
 /**
  * Roles decorator

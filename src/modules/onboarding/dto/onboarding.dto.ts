@@ -123,6 +123,49 @@ export class OnboardingStatusDto {
 }
 
 /**
+ * Minimal tenant info returned after setup
+ */
+export class SetupTenantInfoDto {
+  @ApiProperty({ description: 'Tenant UUID', example: '550e8400-e29b-41d4-a716-446655440000' })
+  @IsUUID()
+  id: string;
+
+  @ApiProperty({ description: 'Organization name', example: 'Acme Corporation' })
+  @IsString()
+  name: string;
+
+  @ApiPropertyOptional({ description: 'Type of company', example: 'Technology' })
+  @IsString()
+  @IsOptional()
+  companyType?: string | null;
+
+  @ApiPropertyOptional({ description: 'Team size range', example: '10-50' })
+  @IsString()
+  @IsOptional()
+  teamSize?: string | null;
+}
+
+/**
+ * Setup Tenant Response DTO
+ * Returns tenant summary along with fresh JWT tokens containing the new tenantId
+ */
+export class SetupTenantResponseDto {
+  @ApiProperty({ description: 'Created tenant details', type: SetupTenantInfoDto })
+  tenant: SetupTenantInfoDto;
+
+  @ApiProperty({ description: 'Fresh JWT access token containing the new tenantId' })
+  @IsString()
+  accessToken: string;
+
+  @ApiProperty({ description: 'Fresh JWT refresh token containing the new tenantId' })
+  @IsString()
+  refreshToken: string;
+
+  @ApiProperty({ description: 'Token expiration time in seconds' })
+  expiresIn: number;
+}
+
+/**
  * Trial Response DTO
  */
 export class TrialResponseDto {

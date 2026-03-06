@@ -1,8 +1,9 @@
-import { Injectable, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { eq, and, isNull, sql } from 'drizzle-orm';
+import Redis from 'ioredis';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
-import { Logger } from 'nestjs-pino';
+import { REDIS_CONNECTION } from '../../core/queue/queue.module';
 import { users, tenants, teams, invites } from '../../schema';
 import { TenantService } from '../tenant/tenant.service';
 import { UserService } from '../user/user.service';
@@ -29,9 +30,13 @@ import type { Invite } from '../invite/schema/invite.schema';
  */
 @Injectable()
 export class OnboardingService {
+  private readonly logger = new Logger(OnboardingService.name);
+  private readonly CACHE_KEY_PREFIX = 'onboarding:status:';
+  private readonly CACHE_TTL = 60; // 60 seconds
+
   constructor(
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
-    private readonly logger: Logger,
+    @Inject(REDIS_CONNECTION) private readonly redis: Redis,
     private readonly tenantService: TenantService,
     private readonly userService: UserService,
     private readonly teamService: TeamService,
@@ -66,6 +71,10 @@ export class OnboardingService {
       .where(eq(users.id, userId));
 
     this.logger.log(`Tenant created and linked to user: ${tenant.id}`);
+
+    // Invalidate onboarding status cache
+    await this.invalidateStatusCache(tenant.id);
+
     return tenant;
   }
 
@@ -95,6 +104,10 @@ export class OnboardingService {
     await this.teamService.addMember(team.id, tenantId, user.id, TeamMemberRole.LEAD);
 
     this.logger.log(`Initial team created: ${team.id}`);
+
+    // Invalidate onboarding status cache
+    await this.invalidateStatusCache(tenantId);
+
     return team;
   }
 
@@ -125,6 +138,10 @@ export class OnboardingService {
     );
 
     this.logger.log(`${invites.length} invites created`);
+
+    // Invalidate onboarding status cache
+    await this.invalidateStatusCache(tenantId);
+
     return invites;
   }
 
@@ -159,9 +176,16 @@ export class OnboardingService {
   }
 
   /**
-   * Get onboarding progress status
+   * Get onboarding progress status (cached in Redis)
    */
   async getOnboardingStatus(tenantId: string): Promise<OnboardingStatusDto> {
+    // Check Redis cache first
+    const cacheKey = `${this.CACHE_KEY_PREFIX}${tenantId}`;
+    const cached = await this.redis.get(cacheKey);
+    if (cached) {
+      return JSON.parse(cached) as OnboardingStatusDto;
+    }
+
     const tenant = await this.db.query.tenants.findFirst({
       where: eq(tenants.id, tenantId),
     });
@@ -185,7 +209,7 @@ export class OnboardingService {
       .where(eq(invites.tenantId, tenantId));
     const hasInvites = Number(inviteCount.count) > 0;
 
-    return {
+    const status: OnboardingStatusDto = {
       completed: tenant.onboarded,
       steps: {
         tenantSetup: hasTenantSetup,
@@ -194,6 +218,11 @@ export class OnboardingService {
         trialStarted: tenant.onboarded,
       },
     };
+
+    // Cache the result
+    await this.redis.setex(cacheKey, this.CACHE_TTL, JSON.stringify(status));
+
+    return status;
   }
 
   /**
@@ -211,5 +240,13 @@ export class OnboardingService {
     if (tenant.onboarded) {
       throw new BadRequestException('Onboarding already completed. Cannot modify onboarding steps.');
     }
+  }
+
+  /**
+   * Invalidate cached onboarding status for a tenant
+   */
+  private async invalidateStatusCache(tenantId: string): Promise<void> {
+    const cacheKey = `${this.CACHE_KEY_PREFIX}${tenantId}`;
+    await this.redis.del(cacheKey);
   }
 }
