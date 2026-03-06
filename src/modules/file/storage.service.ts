@@ -64,6 +64,9 @@ export class StorageService {
         secretAccessKey,
       },
       forcePathStyle,
+      // S3-compatible services (e.g. DO Spaces) may not support SDK v3 automatic checksums
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
     });
 
     this.logger.log(`S3 client initialized with endpoint: ${endpoint}`);
@@ -342,15 +345,9 @@ export class StorageService {
    * @returns Shareable URL
    */
   getPublicUrl(fileId: string): string {
-    if (this.storageMode === 's3') {
-      // For S3, this would need the full key - consider using signed URLs instead
-      // This is a placeholder and should be updated based on your S3 configuration
-      throw new Error('S3 public URL generation requires file key. Use getSignedUrl instead.');
-    } else {
-      // For local storage, return the authenticated view endpoint
-      const baseUrl =
-        this.configService.get('API_URL', { infer: true })?.replace(/\/+$/, '') || 'http://localhost:3000';
-      return `${baseUrl}/files/${fileId}/view`;
-    }
+    // Both local and S3 modes serve files through the authenticated API endpoint.
+    // The /files/:id/view controller fetches from the underlying storage using key + bucket.
+    const baseUrl = this.configService.get('API_URL', { infer: true })?.replace(/\/+$/, '') || 'http://localhost:3000';
+    return `${baseUrl}/files/${fileId}/view`;
   }
 }
