@@ -90,6 +90,7 @@ export const envSchema = z.object({
   WS_CORS_ORIGIN: z.string().optional(), // Defaults to CORS_ORIGIN if not provided
 
   // Email/SMTP configuration
+  EMAIL_MODE: z.enum(['sandbox', 'production']).default('sandbox'),
   EMAIL_DRIVER: z.string().optional(),
   EMAIL_HOST: z.string().min(1, 'EMAIL_HOST is required'),
   EMAIL_PORT: z.string().transform(Number).pipe(z.number().min(1).max(65535)),
