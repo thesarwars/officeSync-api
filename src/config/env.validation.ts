@@ -89,14 +89,20 @@ export const envSchema = z.object({
   // WebSocket
   WS_CORS_ORIGIN: z.string().optional(), // Defaults to CORS_ORIGIN if not provided
 
-  // Email/SMTP configuration
+  // Email configuration
+  EMAIL_DRIVER: z.enum(['smtp', 'api']).default('smtp'),
   EMAIL_MODE: z.enum(['sandbox', 'production']).default('sandbox'),
-  EMAIL_DRIVER: z.string().optional(),
-  EMAIL_HOST: z.string().min(1, 'EMAIL_HOST is required'),
-  EMAIL_PORT: z.string().transform(Number).pipe(z.number().min(1).max(65535)),
-  EMAIL_USERNAME: z.string().min(1, 'EMAIL_USERNAME is required'),
-  EMAIL_PASSWORD: z.string().min(1, 'EMAIL_PASSWORD is required'),
   EMAIL_FROM: z.string().email('EMAIL_FROM must be a valid email address'),
+
+  // SMTP settings (required when EMAIL_DRIVER=smtp)
+  EMAIL_HOST: z.string().optional(),
+  EMAIL_PORT: z.string().transform(Number).pipe(z.number().min(1).max(65535)).optional(),
+  EMAIL_USERNAME: z.string().optional(),
+  EMAIL_PASSWORD: z.string().optional(),
+
+  // API settings (required when EMAIL_DRIVER=api)
+  EMAIL_API_ENDPOINT: z.string().url().optional(),
+  EMAIL_API_KEY: z.string().optional(),
 
   // Rate Limiting
   RATE_LIMIT_TTL: z.string().default('60').transform(Number).pipe(z.number().min(1)),
