@@ -90,6 +90,22 @@ export class EmailService {
   }
 
   /**
+   * Get inbox unread email count
+   */
+  async getInboxUnreadCount(userId: string): Promise<{ unreadCount: number }> {
+    const graphClient = await this.getGraphClient(userId);
+
+    try {
+      const folder = await graphClient.api('/me/mailFolders/inbox').select('unreadItemCount').get();
+
+      return { unreadCount: folder.unreadItemCount ?? 0 };
+    } catch (error) {
+      this.logger.error('Failed to fetch inbox unread count', error);
+      throw new BadRequestException('Failed to fetch inbox unread count');
+    }
+  }
+
+  /**
    * List messages with filters
    */
   async listMessages(userId: string, query: ListMessagesQueryDto): Promise<EmailListResponseDto> {
@@ -512,16 +528,29 @@ export class EmailService {
       // Step 5: Send the reply
       await graphClient.api(`/me/messages/${draft.id}/send`).post({});
 
+      // Step 5.5: Fetch the sent message for authoritative ID (draft ID may change after send)
+      let sentMessageId = draft.id;
+      let sentConversationId = draft.conversationId;
+      let sentSubject = draft.subject;
+      try {
+        const sentMessage = await graphClient.api(`/me/messages/${draft.id}`).get();
+        sentMessageId = sentMessage.id;
+        sentConversationId = sentMessage.conversationId || sentConversationId;
+        sentSubject = sentMessage.subject || sentSubject;
+      } catch {
+        this.logger.warn(`Could not fetch sent reply message — falling back to draft ID: ${draft.id}`);
+      }
+
       // Step 6: Set follow-up reminder if requested (non-critical)
       if (replyDto.followUpReminder) {
         try {
           await this.setFollowUp(
             userId,
             tenantId,
-            draft.id,
+            sentMessageId,
             replyDto.followUpReminder,
-            draft.conversationId,
-            draft.subject,
+            sentConversationId,
+            sentSubject,
           );
         } catch (error) {
           this.logger.error('Failed to set follow-up after reply', error);
@@ -531,7 +560,7 @@ export class EmailService {
       // Step 7: Link to task if taskId provided (non-critical)
       if (replyDto.taskId) {
         try {
-          await this.linkEmailToTask(replyDto.taskId, draft.id, draft.subject, userId);
+          await this.linkEmailToTask(replyDto.taskId, sentMessageId, sentSubject, userId);
           this.logger.log(`Reply message linked to task ${replyDto.taskId}`);
         } catch (error) {
           this.logger.error(`Failed to link reply to task ${replyDto.taskId}`, error);

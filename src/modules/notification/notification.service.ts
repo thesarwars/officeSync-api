@@ -60,9 +60,12 @@ export class NotificationService {
   }
 
   /**
-   * Create a new notification and emit via WebSocket
+   * Create a new notification and optionally emit via WebSocket
+   * @param dto Notification data
+   * @param emitWs Whether to emit a WebSocket event (default: true). Set to false when
+   *              the caller already emits its own domain-specific WS event (e.g. reminder:triggered, email:new)
    */
-  async create(dto: CreateNotificationDto): Promise<any> {
+  async create(dto: CreateNotificationDto, emitWs = true): Promise<any> {
     try {
       // Insert notification into database
       const [notification] = await this.db
@@ -77,16 +80,18 @@ export class NotificationService {
 
       this.logger.log(`Notification created: ${notification.id} for user ${dto.userId}`);
 
-      // Emit real-time event via WebSocket
-      const eventDto: NotificationEventDto = {
-        id: notification.id,
-        userId: notification.userId,
-        type: notification.type,
-        payload: typeof notification.payload === 'string' ? JSON.parse(notification.payload) : notification.payload,
-        createdAt: notification.createdAt.toISOString(),
-      };
+      // Emit real-time event via WebSocket (unless caller handles its own WS event)
+      if (emitWs) {
+        const eventDto: NotificationEventDto = {
+          id: notification.id,
+          userId: notification.userId,
+          type: notification.type,
+          payload: typeof notification.payload === 'string' ? JSON.parse(notification.payload) : notification.payload,
+          createdAt: notification.createdAt.toISOString(),
+        };
 
-      this.wsGateway.emitToUser(dto.userId, 'notification:new', eventDto);
+        this.wsGateway.emitToUser(dto.userId, 'notification:new', eventDto);
+      }
 
       return notification;
     } catch (error) {
@@ -98,31 +103,40 @@ export class NotificationService {
   /**
    * Create notification (internal use - tenant derived from context)
    * Used by other services to create notifications
+   * @param emitWs Whether to emit a WebSocket event (default: true)
    */
-  async createInternal(tenantId: string, dto: InternalCreateNotificationDto): Promise<any> {
-    return this.create({
-      ...dto,
-      tenantId,
-    });
+  async createInternal(tenantId: string, dto: InternalCreateNotificationDto, emitWs = true): Promise<any> {
+    return this.create(
+      {
+        ...dto,
+        tenantId,
+      },
+      emitWs,
+    );
   }
 
   /**
    * Create multiple notifications for multiple users
+   * @param emitWs Whether to emit WebSocket events (default: true)
    */
   async createBatch(
     tenantId: string,
     userIds: string[],
     type: NotificationType,
     payload: Record<string, any>,
+    emitWs = true,
   ): Promise<void> {
     try {
       for (const userId of userIds) {
-        await this.create({
-          userId,
-          tenantId,
-          type,
-          payload,
-        });
+        await this.create(
+          {
+            userId,
+            tenantId,
+            type,
+            payload,
+          },
+          emitWs,
+        );
       }
 
       this.logger.log(`Created ${userIds.length} notifications of type ${type}`);

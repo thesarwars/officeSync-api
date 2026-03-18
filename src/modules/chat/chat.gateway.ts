@@ -202,7 +202,7 @@ export class ChatGateway implements OnModuleInit {
 
       this.logger.log(`chat:message received from user ${user.id} (${user.displayName}) in chat ${chatId}`);
       this.logger.debug(`Socket ID: ${client.id}`);
-      this.logger.debug(`Message content: "${messageDto.body.substring(0, 50)}..."`);
+      this.logger.debug(`Message content: "${(messageDto.body || '').substring(0, 50)}..."`);
 
       // Send message via service
       const savedMessage = await this.chatService.sendMessage(chatId, user.id, user.tenantId, messageDto);

@@ -432,6 +432,14 @@ export class MailFoldersDto {
 }
 
 /**
+ * Inbox unread count response DTO
+ */
+export class InboxUnreadCountDto {
+  @ApiProperty({ description: 'Number of unread emails in inbox' })
+  unreadCount: number;
+}
+
+/**
  * Email list response DTO
  */
 export class EmailListResponseDto {

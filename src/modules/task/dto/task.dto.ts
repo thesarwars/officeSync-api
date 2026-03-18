@@ -185,6 +185,29 @@ export class TaskProjectDto {
 }
 
 /**
+ * Nested DTO for parent task reference in sub-task response
+ */
+export class ParentTaskDto {
+  @ApiProperty({ description: 'Parent task UUID' })
+  id: string;
+
+  @ApiProperty({ description: 'Parent task identifier (e.g., "ENG-123")' })
+  taskIdentifier: string;
+
+  @ApiProperty({ description: 'Parent task name' })
+  name: string;
+
+  @ApiProperty({ description: 'Parent task priority', enum: TaskPriority })
+  priority: string;
+
+  @ApiPropertyOptional({ description: 'Parent task status', type: TaskStatusDto })
+  status: TaskStatusDto | null;
+
+  @ApiProperty({ description: 'Number of sub-tasks under the parent task' })
+  subTaskCount: number;
+}
+
+/**
  * Nested DTO for active label in task response
  */
 export class TaskActiveLabelDto {
@@ -238,8 +261,8 @@ export class TaskResponseDto {
   @ApiPropertyOptional({ description: 'Project object', type: TaskProjectDto })
   project?: TaskProjectDto | null;
 
-  @ApiPropertyOptional({ description: 'Parent task identifier (for sub-tasks)' })
-  parentTaskIdentifier?: string | null;
+  @ApiPropertyOptional({ description: 'Parent task object (for sub-tasks)', type: ParentTaskDto })
+  parentTask?: ParentTaskDto | null;
 
   @ApiPropertyOptional({ description: 'Task status object', type: TaskStatusDto })
   status?: TaskStatusDto | null;

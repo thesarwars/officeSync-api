@@ -33,6 +33,7 @@ import {
   TaskStatusDto,
   TaskProjectDto,
   TaskActiveLabelDto,
+  ParentTaskDto,
 } from './dto/task.dto';
 import { users } from '../user/schema/user.schema';
 import { teams } from '../team/schema/team.schema';
@@ -164,8 +165,8 @@ export class TaskService {
       this.logger.log(`Activated ${createDto.labelIds.length} label(s) for task: ${task.id}`);
     }
 
-    // Log to project timeline if task is linked to a project
-    if (createDto.projectId) {
+    // Log to project timeline if task is linked to a project (exclude sub-tasks)
+    if (createDto.projectId && !createDto.parentTaskId) {
       await this.timelineLogger.logEvent({
         tenantId,
         projectId: createDto.projectId,
@@ -609,12 +610,10 @@ export class TaskService {
 
     // Track parentTaskId change
     if (updateDto.parentTaskId !== undefined) {
-      // existingTask only has parentTaskIdentifier, not full parentTask object
-      // We compare by checking if parentTaskId is being set/changed
-      const existingParentId = existingTask.parentTaskIdentifier ? 'has-parent' : null;
+      const existingParentId = existingTask.parentTask?.id || null;
       const newParentId = updateDto.parentTaskId || null;
 
-      if ((existingParentId !== null && newParentId === null) || (existingParentId === null && newParentId !== null)) {
+      if (existingParentId !== newParentId) {
         changes.push('parentTask');
         // Fetch new parent task name if parentTaskId is provided (not null)
         let newParentTaskName: string | null = null;
@@ -627,7 +626,7 @@ export class TaskService {
           newParentTaskName = newParentTask?.name || updateDto.parentTaskId;
         }
         changeDetails.parentTask = {
-          from: existingTask.parentTaskIdentifier || null,
+          from: existingTask.parentTask?.name || null,
           to: newParentTaskName,
         };
       }
@@ -652,23 +651,11 @@ export class TaskService {
       };
     }
 
-    // Track assignees change (already handled with task:assigned/unassigned events, but track for completeness)
-    if (updateDto.assignees) {
-      const existingAssigneeIds = existingTask.assignees?.map((a) => a.id) || [];
-      const newAssigneeIds = updateDto.assignees;
-      const assigneesChanged =
-        JSON.stringify([...existingAssigneeIds].sort()) !== JSON.stringify([...newAssigneeIds].sort());
+    // Note: Assignee changes are NOT tracked here — dedicated events
+    // (task:assigned / task:unassigned) are already emitted above.
+    // Including assignees in the general task:updated event would cause duplicate WS events.
 
-      if (assigneesChanged) {
-        changes.push('assignees');
-        changeDetails.assignees = {
-          from: existingAssigneeIds,
-          to: newAssigneeIds,
-        };
-      }
-    }
-
-    // Track label changes (if labelIds was provided, labels were synced)
+    // Track label changes
     if (labelIds !== undefined) {
       const existingLabelIds = existingTask.activeLabels?.map((l) => l.id) || [];
       const labelsChanged = JSON.stringify([...existingLabelIds].sort()) !== JSON.stringify([...labelIds].sort());
@@ -1060,17 +1047,53 @@ export class TaskService {
       project = projectData || null;
     }
 
-    // Fetch parent task identifier if parentTaskId exists
-    let parentTaskIdentifier: string | null = null;
+    // Fetch parent task object if parentTaskId exists
+    let parentTask: ParentTaskDto | null = null;
     if (task.parentTaskId) {
       const [parentTaskData] = await this.db
         .select({
+          id: tasks.id,
           taskIdentifier: tasks.taskIdentifier,
+          name: tasks.name,
+          priority: tasks.priority,
+          statusId: tasks.statusId,
         })
         .from(tasks)
         .where(and(eq(tasks.id, task.parentTaskId), isNull(tasks.deletedAt)))
         .limit(1);
-      parentTaskIdentifier = parentTaskData?.taskIdentifier || null;
+
+      if (parentTaskData) {
+        // Fetch parent task status
+        let parentStatus: TaskStatusDto | null = null;
+        if (parentTaskData.statusId) {
+          const [parentStatusData] = await this.db
+            .select({
+              id: taskStatuses.id,
+              name: taskStatuses.name,
+              color: taskStatuses.color,
+              order: taskStatuses.order,
+            })
+            .from(taskStatuses)
+            .where(and(eq(taskStatuses.id, parentTaskData.statusId), isNull(taskStatuses.deletedAt)))
+            .limit(1);
+          parentStatus = parentStatusData || null;
+        }
+
+        // Count sub-tasks of the parent
+        const [parentSubTaskCount] = await this.db
+          .select({ count: sql<number>`cast(count(*) as integer)` })
+          .from(tasks)
+          .where(and(eq(tasks.parentTaskId, parentTaskData.id), isNull(tasks.deletedAt)));
+
+        parentTask = {
+          id: parentTaskData.id,
+          taskIdentifier: parentTaskData.taskIdentifier,
+          name: parentTaskData.name,
+          priority: parentTaskData.priority,
+          status: parentStatus,
+          subTaskCount: parentSubTaskCount?.count || 0,
+        };
+      }
     }
 
     // Fetch status if statusId exists
@@ -1259,7 +1282,7 @@ export class TaskService {
       startDate: task.startDate,
       endDate: task.endDate,
       project,
-      parentTaskIdentifier,
+      parentTask,
       status,
       team,
       assignees: assigneesList,

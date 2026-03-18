@@ -71,23 +71,27 @@ export class ReminderProcessor extends WorkerHost {
       if (replyCheck.hasReply) {
         // Email got a reply - send notification about reply received
         const replyFrom = replyCheck.replyInfo?.from || 'recipient';
-        await this.notificationService.createInternal(tenantId, {
-          userId,
-          type: NotificationType.REMINDER,
-          payload: {
-            reminderId: reminder.id,
-            reminderType: reminder.type,
-            title: reminder.title,
-            note: reminder.note,
-            targetType: reminder.targetType,
-            targetId: reminder.targetId,
-            conversationId: reminder.conversationId,
-            status: 'skipped',
-            hasReply: true,
-            replyFrom,
-            message: `Good news! Your email "${reminder.title}" already received a reply from ${replyFrom}.`,
+        await this.notificationService.createInternal(
+          tenantId,
+          {
+            userId,
+            type: NotificationType.REMINDER,
+            payload: {
+              reminderId: reminder.id,
+              reminderType: reminder.type,
+              title: reminder.title,
+              note: reminder.note,
+              targetType: reminder.targetType,
+              targetId: reminder.targetId,
+              conversationId: reminder.conversationId,
+              status: 'skipped',
+              hasReply: true,
+              replyFrom,
+              message: `Good news! Your email "${reminder.title}" already received a reply from ${replyFrom}.`,
+            },
           },
-        });
+          false, // Skip notification:new WS event — reminder:reply-received is emitted below
+        );
 
         // Emit WebSocket event
         const reminderEvent: ReminderEventDto = {
@@ -115,24 +119,28 @@ export class ReminderProcessor extends WorkerHost {
         return;
       }
 
-      // No reply - send reminder notification
+      // No reply - send reminder notification (silent: reminder:triggered WS event is emitted below)
       const timePeriod = this.calculateTimePeriod(reminder.createdAt, new Date());
-      await this.notificationService.createInternal(tenantId, {
-        userId,
-        type: NotificationType.REMINDER,
-        payload: {
-          reminderId: reminder.id,
-          reminderType: reminder.type,
-          title: reminder.title,
-          note: reminder.note,
-          targetType: reminder.targetType,
-          targetId: reminder.targetId,
-          conversationId: reminder.conversationId,
-          triggerAt: reminder.triggerAt.toISOString(),
-          hasReply: false,
-          message: `Reminder: Your email "${reminder.title || reminder.note}" hasn't received a reply in the past ${timePeriod}.`,
+      await this.notificationService.createInternal(
+        tenantId,
+        {
+          userId,
+          type: NotificationType.REMINDER,
+          payload: {
+            reminderId: reminder.id,
+            reminderType: reminder.type,
+            title: reminder.title,
+            note: reminder.note,
+            targetType: reminder.targetType,
+            targetId: reminder.targetId,
+            conversationId: reminder.conversationId,
+            triggerAt: reminder.triggerAt.toISOString(),
+            hasReply: false,
+            message: `Reminder: Your email "${reminder.title || reminder.note}" hasn't received a reply in the past ${timePeriod}.`,
+          },
         },
-      });
+        false, // Skip notification:new WS event — reminder:triggered is emitted below
+      );
 
       // Emit WebSocket event for reminder
       const reminderEvent: ReminderEventDto = {

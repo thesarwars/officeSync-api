@@ -41,6 +41,22 @@ export class InviteService {
   async create(tenantId: string, inviterId: string, createDto: CreateInviteDto): Promise<Invite> {
     this.logger.log(`Creating invite for ${createDto.email} in tenant: ${tenantId}`);
 
+    // Check if user with this email already exists in the system
+    const [existingUser] = await this.db
+      .select({ id: users.id, tenantId: users.tenantId })
+      .from(users)
+      .where(and(eq(users.email, createDto.email), isNull(users.deletedAt)))
+      .limit(1);
+
+    if (existingUser) {
+      if (existingUser.tenantId === tenantId) {
+        throw new ConflictException('This user is already a member of your organization');
+      }
+      if (existingUser.tenantId) {
+        throw new ConflictException('This email belongs to a user in another organization');
+      }
+    }
+
     // Check if there's already a pending invite for this email
     const existing = await this.db
       .select()

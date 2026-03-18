@@ -551,23 +551,11 @@ export class ProjectService {
       };
     }
 
-    // Track assignees change (already handled with member-added/removed events, but track for completeness)
-    if (updateDto.assignees) {
-      const existingAssigneeIds = existingProject.assignees?.map((a) => a.id) || [];
-      const newAssigneeIds = updateDto.assignees;
-      const assigneesChanged =
-        JSON.stringify([...existingAssigneeIds].sort()) !== JSON.stringify([...newAssigneeIds].sort());
+    // Note: Assignee changes are NOT tracked here — dedicated events
+    // (project:member-added / project:member-removed) are already emitted above.
+    // Including assignees in the general project:updated event would cause duplicate WS events.
 
-      if (assigneesChanged) {
-        changes.push('assignees');
-        changeDetails.assignees = {
-          from: existingAssigneeIds,
-          to: newAssigneeIds,
-        };
-      }
-    }
-
-    // Track label changes (if labelIds was provided, labels were synced)
+    // Track label changes
     if (labelIds !== undefined) {
       const existingLabelIds = existingProject.activeLabels?.map((l) => l.id) || [];
       const labelsChanged = JSON.stringify([...existingLabelIds].sort()) !== JSON.stringify([...labelIds].sort());

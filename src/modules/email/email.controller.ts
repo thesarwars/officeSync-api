@@ -14,6 +14,7 @@ import {
   SetFollowUpDto,
   MailFoldersDto,
   MarkMultipleEmailsDto,
+  InboxUnreadCountDto,
 } from './dto/email.dto';
 
 /**
@@ -43,6 +44,23 @@ export class EmailController {
   })
   async getMailFolders(@CurrentUser() user: UserPayload): Promise<MailFoldersDto> {
     return this.service.getMailFolders(user.id);
+  }
+
+  /**
+   * Get inbox unread count
+   */
+  @Get('unread-count')
+  @ApiOperation({
+    summary: 'Get inbox unread count',
+    description: 'Retrieve the number of unread emails in the inbox',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Inbox unread count retrieved successfully',
+    type: InboxUnreadCountDto,
+  })
+  async getInboxUnreadCount(@CurrentUser() user: UserPayload): Promise<InboxUnreadCountDto> {
+    return this.service.getInboxUnreadCount(user.id);
   }
 
   /**

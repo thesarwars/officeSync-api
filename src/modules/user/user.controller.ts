@@ -1,4 +1,15 @@
-import { Controller, Get, Patch, Delete, Body, Param, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Patch,
+  Delete,
+  Body,
+  Param,
+  UseGuards,
+  HttpCode,
+  HttpStatus,
+  ForbiddenException,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
 import { UserService } from './user.service';
 import { UpdateUserDto, UpdateUserPreferencesDto, UserResponseDto, UserPreferencesResponseDto } from './dto/user.dto';
@@ -80,6 +91,11 @@ export class UserController {
     @CurrentUser() currentUser: JwtPayload,
     @Body() updateDto: UpdateUserDto,
   ): Promise<UserResponseDto> {
+    // Members can only edit their own profile
+    if (currentUser.role === 'member' && userId !== currentUser.id) {
+      throw new ForbiddenException('Members can only edit their own profile');
+    }
+
     const user = await this.service.update(userId, tenantId, updateDto, currentUser.role);
     return this.service.transformToDto(user);
   }

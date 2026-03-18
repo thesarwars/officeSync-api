@@ -472,6 +472,11 @@ export class AuthService {
         throw new BadRequestException('User already belongs to another organization');
       }
 
+      // Check if user is already a member of this tenant
+      if (user.tenantId && user.tenantId === metadata.tenantId) {
+        throw new BadRequestException('You are already a member of this organization');
+      }
+
       // Assign tenant and role if missing
       if (!user.tenantId) {
         const [updatedUser] = await this.db

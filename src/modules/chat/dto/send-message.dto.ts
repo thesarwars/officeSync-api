@@ -1,20 +1,19 @@
-import { IsString, IsOptional, IsUUID, IsArray, MaxLength, MinLength } from 'class-validator';
+import { IsString, IsOptional, IsUUID, IsArray, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
  * DTO for sending a chat message
  */
 export class SendMessageDto {
-  @ApiProperty({
-    description: 'Message body text',
+  @ApiPropertyOptional({
+    description: 'Message body text (can be empty for file-only messages)',
     example: 'Hello, how are you?',
-    minLength: 1,
     maxLength: 10000,
   })
+  @IsOptional()
   @IsString()
-  @MinLength(1)
   @MaxLength(10000)
-  body: string;
+  body?: string;
 
   @ApiPropertyOptional({
     description: 'File attachment IDs',

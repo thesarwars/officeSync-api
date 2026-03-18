@@ -79,21 +79,25 @@ export class EmailWebhookHandler {
         }
       }
 
-      // 4. Create real-time notification for user
+      // 4. Create real-time notification for user (silent: email:new WS event is emitted below)
       this.logger.debug(`[EmailWebhook] Creating EMAIL_NEW notification`);
-      await this.notificationService.createInternal(tenantId, {
-        userId,
-        type: NotificationType.EMAIL_NEW,
-        payload: {
-          messageId: message.id,
-          conversationId: message.conversationId,
-          from: message.from,
-          subject: message.subject,
-          bodyPreview: message.bodyPreview,
-          isRead: message.isRead,
-          receivedDateTime: message.receivedDateTime,
+      await this.notificationService.createInternal(
+        tenantId,
+        {
+          userId,
+          type: NotificationType.EMAIL_NEW,
+          payload: {
+            messageId: message.id,
+            conversationId: message.conversationId,
+            from: message.from,
+            subject: message.subject,
+            bodyPreview: message.bodyPreview,
+            isRead: message.isRead,
+            receivedDateTime: message.receivedDateTime,
+          },
         },
-      });
+        false, // Skip notification:new WS event — email:new is emitted below
+      );
 
       // 5. Emit WebSocket event for real-time update
       try {

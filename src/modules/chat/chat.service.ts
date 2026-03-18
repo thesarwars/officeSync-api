@@ -177,7 +177,12 @@ export class ChatService {
 
     // Get last message if exists
     let lastMessage: LastMessageDto | null = null;
-    if (chat.lastMessageAt && chat.lastMessagePreview && chat.lastMessageSenderId) {
+    if (
+      chat.lastMessageAt &&
+      chat.lastMessagePreview !== null &&
+      chat.lastMessagePreview !== undefined &&
+      chat.lastMessageSenderId
+    ) {
       const [sender] = await this.db
         .select({ displayName: users.displayName })
         .from(users)
@@ -413,13 +418,21 @@ export class ChatService {
       }
     }
 
+    // Normalize body — allow empty for file-only messages
+    const body = dto.body || '';
+
+    // Reject messages with no body AND no attachments
+    if (!body && (!dto.attachments || dto.attachments.length === 0)) {
+      throw new BadRequestException('Message must have either body text or attachments');
+    }
+
     // Create message
     const messageResult = await this.db
       .insert(chatMessages)
       .values({
         chatId,
         senderId,
-        body: dto.body,
+        body,
         attachments: dto.attachments || [],
         clientId: dto.clientId || null,
         replyToMessageId: dto.replyToMessageId || null,
@@ -429,7 +442,12 @@ export class ChatService {
     const message = messageResult[0];
 
     // Update chat's last message info
-    const preview = dto.body.length > 100 ? dto.body.substring(0, 100) + '...' : dto.body;
+    let preview: string;
+    if (!body && dto.attachments?.length) {
+      preview = '📎 Sent an attachment';
+    } else {
+      preview = body.length > 100 ? body.substring(0, 100) + '...' : body;
+    }
     await this.db
       .update(chats)
       .set({
