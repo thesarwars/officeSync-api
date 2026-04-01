@@ -5,6 +5,7 @@
 export enum NotificationType {
   // Project notifications
   PROJECT_ASSIGNED = 'project_assigned',
+  PROJECT_UNASSIGNED = 'project_unassigned',
   PROJECT_LEAD_ASSIGNED = 'project_lead_assigned',
   PROJECT_UPDATED = 'project_updated',
   PROJECT_STATUS_CHANGED = 'project_status_changed',
@@ -12,6 +13,7 @@ export enum NotificationType {
 
   // Task notifications
   TASK_ASSIGNED = 'task_assigned',
+  TASK_UNASSIGNED = 'task_unassigned',
   TASK_UPDATED = 'task_updated',
   TASK_STATUS_CHANGED = 'task_status_changed',
   TASK_COMMENT = 'task_comment',

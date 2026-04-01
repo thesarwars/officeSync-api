@@ -502,8 +502,29 @@ export class TaskService {
         }
       }
 
-      // Emit WebSocket events for removed assignees
+      // Send notifications and emit WebSocket events for removed assignees
       if (removedAssigneeIds.length > 0) {
+        const removedIdsExcludingActor = removedAssigneeIds.filter((id) => id !== userId);
+
+        if (removedIdsExcludingActor.length > 0) {
+          await this.notificationService.createBatch(
+            tenantId,
+            removedIdsExcludingActor,
+            NotificationType.TASK_UNASSIGNED,
+            {
+              taskId: updatedTask.id,
+              taskName: updatedTask.name,
+              taskIdentifier: updatedTask.taskIdentifier,
+              projectId: updatedTask.projectId,
+              actor,
+              message: `${actor.displayName} removed you from task "${updatedTask.name}"`,
+            },
+          );
+          this.logger.log(
+            `Sent task unassignment notifications to ${removedIdsExcludingActor.length} removed assignee(s)`,
+          );
+        }
+
         for (const removedAssigneeId of removedAssigneeIds) {
           this.wsGateway.emitToTask(taskId, 'task:unassigned', {
             taskId: updatedTask.id,

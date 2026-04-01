@@ -426,8 +426,28 @@ export class ProjectService {
         }
       }
 
-      // Emit WebSocket events for removed members
+      // Send notifications and emit WebSocket events for removed members
       if (removedAssigneeIds.length > 0) {
+        const removedIdsExcludingActor = removedAssigneeIds.filter((id) => id !== userId);
+
+        if (removedIdsExcludingActor.length > 0) {
+          await this.notificationService.createBatch(
+            tenantId,
+            removedIdsExcludingActor,
+            NotificationType.PROJECT_UNASSIGNED,
+            {
+              projectId: updatedProject.id,
+              projectName: updatedProject.name,
+              projectIdentifier: updatedProject.identifier,
+              actor,
+              message: `${actor.displayName} removed you from project "${updatedProject.name}"`,
+            },
+          );
+          this.logger.log(
+            `Sent project unassignment notifications to ${removedIdsExcludingActor.length} removed assignee(s)`,
+          );
+        }
+
         for (const removedAssigneeId of removedAssigneeIds) {
           this.wsGateway.emitToProject(projectId, 'project:member-removed', {
             projectId: updatedProject.id,
@@ -574,9 +594,13 @@ export class ProjectService {
       // Generate contextual message describing the changes
       const message = this.generateProjectUpdateMessage(actor.displayName, updatedProject.name, changes, changeDetails);
 
-      const allMemberIds = [existingProject.lead?.id, ...(existingProject.assignees?.map((a) => a.id) || [])].filter(
-        (id): id is string => !!id && id !== userId,
-      );
+      const allMemberIds = [
+        ...new Set(
+          [existingProject.lead?.id, ...(existingProject.assignees?.map((a) => a.id) || [])].filter(
+            (id): id is string => !!id && id !== userId,
+          ),
+        ),
+      ];
 
       if (allMemberIds.length > 0) {
         await this.notificationService.createBatch(tenantId, allMemberIds, NotificationType.PROJECT_UPDATED, {
