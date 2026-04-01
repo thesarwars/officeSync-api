@@ -18,6 +18,9 @@ import {
   GanttLabelResponseDto,
   GanttProjectDto,
   LabelEventDto,
+  TaskGanttChartResponseDto,
+  TaskGanttTaskDto,
+  TaskGanttSubTaskDto,
 } from './dto/gantt.dto';
 
 /**
@@ -46,6 +49,7 @@ export class GanttService {
       .select({
         projectId: projects.id,
         projectName: projects.name,
+        identifier: projects.identifier,
         statusName: projectStatuses.name,
         statusColor: projectStatuses.color,
         startDate: projects.startDate,
@@ -60,12 +64,12 @@ export class GanttService {
       throw new NotFoundException('Project not found');
     }
 
-    // Get all tasks for this project with status details
+    // Get parent tasks only (no sub-tasks) for this project with status details
     const tasksData = await this.db
       .select({
         taskId: tasks.id,
         name: tasks.name,
-        parentTaskId: tasks.parentTaskId,
+        taskIdentifier: tasks.taskIdentifier,
         statusName: taskStatuses.name,
         statusColor: taskStatuses.color,
         startDate: tasks.startDate,
@@ -73,7 +77,18 @@ export class GanttService {
       })
       .from(tasks)
       .leftJoin(taskStatuses, and(eq(tasks.statusId, taskStatuses.id), isNull(taskStatuses.deletedAt)))
-      .where(and(eq(tasks.tenantId, tenantId), eq(tasks.projectId, projectId), isNull(tasks.deletedAt)));
+      .where(
+        and(
+          eq(tasks.tenantId, tenantId),
+          eq(tasks.projectId, projectId),
+          isNull(tasks.parentTaskId),
+          isNull(tasks.deletedAt),
+        ),
+      );
+
+    // Batch-fetch task labels for all parent tasks
+    const taskIds = tasksData.filter((t) => t.startDate).map((t) => t.taskId);
+    const taskLabelsMap = await this.batchFetchTaskLabels(taskIds);
 
     // Get all label toggle events for this project
     const labelEventsData = await this.db
@@ -96,7 +111,7 @@ export class GanttService {
         ),
       );
 
-    // Group events by label
+    // Group project label events by label
     const labelsMap = new Map<string, GanttLabelResponseDto>();
     for (const event of labelEventsData) {
       if (!labelsMap.has(event.labelId)) {
@@ -111,7 +126,7 @@ export class GanttService {
       labelsMap.get(event.labelId)!.events.push({
         eventId: event.eventId,
         activeFrom: event.activeFrom,
-        activeTo: event.activeTo || new Date(), // Use current time if still active
+        activeTo: event.activeTo || null,
       });
     }
 
@@ -121,23 +136,22 @@ export class GanttService {
         name: projectData.projectName,
         status: projectData.statusName || 'No Status',
         color: projectData.statusColor || '#808080',
+        identifier: projectData.identifier,
         startDate: projectData.startDate,
         endDate: projectData.endDate,
       },
       tasks: tasksData
-        .filter((task) => task.startDate) // Only include tasks with start date
-        .map((task) => {
-          const endDate = task.endDate || new Date().toISOString().split('T')[0]; // Use today if no end date
-          return {
-            taskId: task.taskId,
-            name: task.name,
-            status: task.statusName || 'No Status',
-            color: task.statusColor || '#808080',
-            startTime: new Date(`${task.startDate}T00:00:00Z`),
-            endTime: new Date(`${endDate}T23:59:59Z`),
-            isSubTask: !!task.parentTaskId,
-          };
-        }),
+        .filter((task) => task.startDate)
+        .map((task) => ({
+          taskId: task.taskId,
+          name: task.name,
+          status: task.statusName || 'No Status',
+          color: task.statusColor || '#808080',
+          taskIdentifier: task.taskIdentifier,
+          startTime: new Date(`${task.startDate}T00:00:00Z`),
+          endTime: task.endDate ? new Date(`${task.endDate}T23:59:59Z`) : null,
+          labels: taskLabelsMap.get(task.taskId) || [],
+        })),
       labels: Array.from(labelsMap.values()),
     };
   }
@@ -206,7 +220,7 @@ export class GanttService {
       .select({
         taskId: tasks.id,
         name: tasks.name,
-        parentTaskId: tasks.parentTaskId,
+        taskIdentifier: tasks.taskIdentifier,
         statusName: taskStatuses.name,
         statusColor: taskStatuses.color,
         startDate: tasks.startDate,
@@ -216,14 +230,18 @@ export class GanttService {
       .leftJoin(taskStatuses, eq(tasks.statusId, taskStatuses.id))
       .where(eq(tasks.id, taskId));
 
+    // Fetch labels for this task
+    const taskLabelsMap = await this.batchFetchTaskLabels([taskData.taskId]);
+
     return {
       taskId: taskData.taskId,
       name: taskData.name,
       status: taskData.statusName || 'No Status',
       color: taskData.statusColor || '#808080',
+      taskIdentifier: taskData.taskIdentifier,
       startTime: new Date(`${taskData.startDate}T00:00:00Z`),
-      endTime: new Date(`${taskData.endDate}T23:59:59Z`),
-      isSubTask: !!taskData.parentTaskId,
+      endTime: taskData.endDate ? new Date(`${taskData.endDate}T23:59:59Z`) : null,
+      labels: taskLabelsMap.get(taskData.taskId) || [],
     };
   }
 
@@ -341,27 +359,18 @@ export class GanttService {
 
   /**
    * Get gantt chart data for a single task
-   * Returns the task itself and its label toggle history
+   * Returns the task, its sub-tasks, and label toggle history
    */
-  async getTaskGanttData(tenantId: string, taskId: string): Promise<GanttChartResponseDto> {
+  async getTaskGanttData(tenantId: string, taskId: string): Promise<TaskGanttChartResponseDto> {
     this.logger.log(`Getting gantt data for task: ${taskId}`);
-
-    // Verify task exists and belongs to tenant
-    const [task] = await this.db
-      .select()
-      .from(tasks)
-      .where(and(eq(tasks.id, taskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)))
-      .limit(1);
-
-    if (!task) {
-      throw new NotFoundException('Task not found');
-    }
 
     // Get task details with status
     const [taskData] = await this.db
       .select({
         taskId: tasks.id,
         name: tasks.name,
+        taskIdentifier: tasks.taskIdentifier,
+        parentTaskId: tasks.parentTaskId,
         statusName: taskStatuses.name,
         statusColor: taskStatuses.color,
         startDate: tasks.startDate,
@@ -369,7 +378,16 @@ export class GanttService {
       })
       .from(tasks)
       .leftJoin(taskStatuses, and(eq(tasks.statusId, taskStatuses.id), isNull(taskStatuses.deletedAt)))
-      .where(eq(tasks.id, taskId));
+      .where(and(eq(tasks.id, taskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)))
+      .limit(1);
+
+    if (!taskData) {
+      throw new NotFoundException('Task not found');
+    }
+
+    if (!taskData.startDate) {
+      throw new BadRequestException('Task has no start date and cannot be displayed on a gantt chart');
+    }
 
     // Get all label toggle events for this task
     const labelEventsData = await this.db
@@ -388,7 +406,7 @@ export class GanttService {
         and(eq(taskLabelToggles.taskId, taskId), isNull(taskLabelToggles.deletedAt), isNull(taskLabels.deletedAt)),
       );
 
-    // Group events by label
+    // Group events by label for the queried task
     const labelsMap = new Map<string, GanttLabelResponseDto>();
     for (const event of labelEventsData) {
       if (!labelsMap.has(event.labelId)) {
@@ -403,15 +421,17 @@ export class GanttService {
       labelsMap.get(event.labelId)!.events.push({
         eventId: event.eventId,
         activeFrom: event.activeFrom,
-        activeTo: event.activeTo || new Date(),
+        activeTo: event.activeTo || null,
       });
     }
 
-    // Fetch subtasks for this task
+    // Fetch sub-tasks for this task
     const subtasksData = await this.db
       .select({
         taskId: tasks.id,
         name: tasks.name,
+        taskIdentifier: tasks.taskIdentifier,
+        parentTaskId: tasks.parentTaskId,
         statusName: taskStatuses.name,
         statusColor: taskStatuses.color,
         startDate: tasks.startDate,
@@ -421,83 +441,41 @@ export class GanttService {
       .leftJoin(taskStatuses, and(eq(tasks.statusId, taskStatuses.id), isNull(taskStatuses.deletedAt)))
       .where(and(eq(tasks.parentTaskId, taskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)));
 
-    // Build response with parent task + subtasks
-    const tasksList: GanttTaskResponseDto[] = [];
+    // Batch-fetch labels for all sub-tasks
+    const subTaskIds = subtasksData.filter((st) => st.startDate).map((st) => st.taskId);
+    const subTaskLabelsMap = await this.batchFetchTaskLabels(subTaskIds);
 
-    // Add parent task
-    if (taskData.startDate) {
-      const endDate = taskData.endDate || new Date().toISOString().split('T')[0];
-      tasksList.push({
-        taskId: taskData.taskId,
-        name: taskData.name,
-        status: taskData.statusName || 'No Status',
-        color: taskData.statusColor || '#808080',
-        startTime: new Date(`${taskData.startDate}T00:00:00Z`),
-        endTime: new Date(`${endDate}T23:59:59Z`),
-        isSubTask: false,
-      });
-    }
+    // Build task object
+    const taskObj: TaskGanttTaskDto = {
+      id: taskData.taskId,
+      name: taskData.name,
+      status: taskData.statusName || 'No Status',
+      color: taskData.statusColor || '#808080',
+      taskIdentifier: taskData.taskIdentifier,
+      startTime: new Date(`${taskData.startDate}T00:00:00Z`),
+      endTime: taskData.endDate ? new Date(`${taskData.endDate}T23:59:59Z`) : null,
+      isSubTask: !!taskData.parentTaskId,
+      parentTaskId: taskData.parentTaskId || '',
+    };
 
-    // Add subtasks
-    for (const subtask of subtasksData) {
-      if (subtask.startDate) {
-        const endDate = subtask.endDate || new Date().toISOString().split('T')[0];
-        tasksList.push({
-          taskId: subtask.taskId,
-          name: subtask.name,
-          status: subtask.statusName || 'No Status',
-          color: subtask.statusColor || '#808080',
-          startTime: new Date(`${subtask.startDate}T00:00:00Z`),
-          endTime: new Date(`${endDate}T23:59:59Z`),
-          isSubTask: true,
-        });
-      }
-    }
-
-    // Fetch project details if task has a project
-    let projectInfo: GanttProjectDto | null = null;
-    if (task.projectId) {
-      const [projectData] = await this.db
-        .select({
-          projectId: projects.id,
-          projectName: projects.name,
-          statusName: projectStatuses.name,
-          statusColor: projectStatuses.color,
-          startDate: projects.startDate,
-          endDate: projects.endDate,
-        })
-        .from(projects)
-        .leftJoin(projectStatuses, and(eq(projects.statusId, projectStatuses.id), isNull(projectStatuses.deletedAt)))
-        .where(and(eq(projects.id, task.projectId), eq(projects.tenantId, tenantId), isNull(projects.deletedAt)))
-        .limit(1);
-
-      if (projectData) {
-        projectInfo = {
-          id: projectData.projectId,
-          name: projectData.projectName,
-          status: projectData.statusName || 'No Status',
-          color: projectData.statusColor || '#808080',
-          startDate: projectData.startDate,
-          endDate: projectData.endDate,
-        };
-      }
-    }
-
-    // If task has no project or project not found, create a default project info
-    if (!projectInfo) {
-      projectInfo = {
-        id: '',
-        name: 'No Project',
-        status: 'No Status',
-        color: '#808080',
-        startDate: null,
-        endDate: null,
-      };
-    }
+    // Build sub-tasks array
+    const subTasks: TaskGanttSubTaskDto[] = subtasksData
+      .filter((st) => st.startDate)
+      .map((st) => ({
+        taskId: st.taskId,
+        name: st.name,
+        status: st.statusName || 'No Status',
+        color: st.statusColor || '#808080',
+        taskIdentifier: st.taskIdentifier,
+        startTime: new Date(`${st.startDate}T00:00:00Z`),
+        endTime: st.endDate ? new Date(`${st.endDate}T23:59:59Z`) : null,
+        parentTaskId: st.parentTaskId || '',
+        labels: subTaskLabelsMap.get(st.taskId) || [],
+      }));
 
     return {
-      project: projectInfo,
-      tasks: tasksList,
+      task: taskObj,
+      subTasks,
       labels: Array.from(labelsMap.values()),
     };
   }
@@ -602,5 +580,71 @@ export class GanttService {
 
     // Soft delete the toggle record
     await this.db.update(taskLabelToggles).set(updateData).where(eq(taskLabelToggles.id, eventId));
+  }
+
+  // ============================================================
+  // Private Helpers
+  // ============================================================
+
+  /**
+   * Batch-fetch task labels for multiple tasks in a single query
+   * Returns a Map of taskId -> GanttLabelResponseDto[]
+   */
+  private async batchFetchTaskLabels(taskIds: string[]): Promise<Map<string, GanttLabelResponseDto[]>> {
+    const result = new Map<string, GanttLabelResponseDto[]>();
+
+    if (taskIds.length === 0) {
+      return result;
+    }
+
+    const labelEventsData = await this.db
+      .select({
+        taskId: taskLabelToggles.taskId,
+        eventId: taskLabelToggles.id,
+        labelId: taskLabelToggles.labelId,
+        labelName: taskLabels.name,
+        labelColor: taskLabels.color,
+        labelIcon: taskLabels.icon,
+        activeFrom: taskLabelToggles.activeFrom,
+        activeTo: taskLabelToggles.activeTo,
+      })
+      .from(taskLabelToggles)
+      .innerJoin(taskLabels, eq(taskLabelToggles.labelId, taskLabels.id))
+      .where(
+        and(
+          inArray(taskLabelToggles.taskId, taskIds),
+          isNull(taskLabelToggles.deletedAt),
+          isNull(taskLabels.deletedAt),
+        ),
+      );
+
+    // Group by taskId -> labelId -> events
+    for (const event of labelEventsData) {
+      if (!result.has(event.taskId)) {
+        result.set(event.taskId, []);
+      }
+
+      const taskLabelsList = result.get(event.taskId)!;
+      let labelEntry = taskLabelsList.find((l) => l.labelId === event.labelId);
+
+      if (!labelEntry) {
+        labelEntry = {
+          labelId: event.labelId,
+          name: event.labelName,
+          color: event.labelColor,
+          icon: event.labelIcon,
+          events: [],
+        };
+        taskLabelsList.push(labelEntry);
+      }
+
+      labelEntry.events.push({
+        eventId: event.eventId,
+        activeFrom: event.activeFrom,
+        activeTo: event.activeTo || null,
+      });
+    }
+
+    return result;
   }
 }

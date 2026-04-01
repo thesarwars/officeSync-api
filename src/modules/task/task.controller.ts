@@ -20,8 +20,8 @@ import { TaskLabelToggleResponseDto } from './dto/label-toggle.dto';
 import { TaskLabelToggleService } from './services/task-label-toggle.service';
 import { GanttService } from '../gantt/gantt.service';
 import {
-  GanttChartResponseDto,
   GanttTaskResponseDto,
+  TaskGanttChartResponseDto,
   UpdateGanttTaskDurationDto,
   UpdateGanttLabelEventDto,
 } from '../gantt/dto/gantt.dto';
@@ -594,13 +594,13 @@ export class TaskController {
   @ApiResponse({
     status: 200,
     description: 'Gantt data retrieved successfully',
-    type: GanttChartResponseDto,
+    type: TaskGanttChartResponseDto,
   })
   @ApiResponse({ status: 404, description: 'Task not found' })
   async getGanttData(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
-  ): Promise<GanttChartResponseDto> {
+  ): Promise<TaskGanttChartResponseDto> {
     return this.ganttService.getTaskGanttData(tenantId, id);
   }
 
