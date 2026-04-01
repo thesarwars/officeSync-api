@@ -94,6 +94,12 @@ export class TaskController {
     type: Boolean,
     description: 'If true, return only parent tasks (exclude sub-tasks)',
   })
+  @ApiQuery({
+    name: 'parentTaskId',
+    required: false,
+    type: String,
+    description: 'Filter sub-tasks by parent task UUID',
+  })
   @ApiQuery({ name: 'search', required: false, type: String, description: 'Search tasks by name or task identifier' })
   @ApiQuery({ name: 'statusId', required: false, type: String, description: 'Filter tasks by status UUID' })
   @ApiQuery({
@@ -121,6 +127,7 @@ export class TaskController {
     @CurrentTenant() tenantId: string,
     @Query('projectId') projectId?: string,
     @Query('parentOnly') parentOnly?: string,
+    @Query('parentTaskId') parentTaskId?: string,
     @Query('search') search?: string,
     @Query('statusId') statusId?: string,
     @Query('priority') priority?: string,
@@ -131,6 +138,7 @@ export class TaskController {
   ): Promise<TaskResponseDto[]> {
     return this.service.findAll(tenantId, projectId, {
       parentOnly: parentOnly === 'true',
+      parentTaskId,
       search,
       statusId,
       priority,

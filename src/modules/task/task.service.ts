@@ -44,6 +44,7 @@ import { TimelineLoggerService } from '../project/timeline-logger.service';
 
 interface QueryParams {
   parentOnly?: boolean;
+  parentTaskId?: string;
   search?: string;
   statusId?: string;
   priority?: string;
@@ -274,8 +275,12 @@ export class TaskService {
       conditions.push(eq(tasks.projectId, projectId));
     }
 
-    // Filter to parent tasks only (exclude sub-tasks)
-    if (queryParams?.parentOnly) {
+    // Filter by parent-child relationship
+    if (queryParams?.parentTaskId) {
+      // Fetch sub-tasks of a specific parent task (takes precedence over parentOnly)
+      conditions.push(eq(tasks.parentTaskId, queryParams.parentTaskId));
+    } else if (queryParams?.parentOnly) {
+      // Fetch only parent tasks (exclude sub-tasks)
       conditions.push(isNull(tasks.parentTaskId));
     }
 
