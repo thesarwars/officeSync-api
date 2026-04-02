@@ -1,18 +1,26 @@
 import {
   Controller,
   Get,
+  Post,
   Patch,
   Delete,
   Body,
   Param,
+  Query,
   UseGuards,
   HttpCode,
   HttpStatus,
   ForbiddenException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { UserService } from './user.service';
-import { UpdateUserDto, UpdateUserPreferencesDto, UserResponseDto, UserPreferencesResponseDto } from './dto/user.dto';
+import {
+  UpdateUserDto,
+  UpdateUserPreferencesDto,
+  UserResponseDto,
+  UserPreferencesResponseDto,
+  MemberListQueryDto,
+} from './dto/user.dto';
 import { CurrentTenant, CurrentUser } from '../../common/decorators';
 import type { JwtPayload } from '../../common/decorators';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -35,15 +43,35 @@ export class UserController {
   @Get()
   @ApiOperation({
     summary: 'List all members',
-    description: 'Get all members (users) in the current tenant',
+    description:
+      'Get all members (users) in the current tenant. Use deletedOnly/includeDeleted for archive management (admin-only).',
+  })
+  @ApiQuery({
+    name: 'deletedOnly',
+    required: false,
+    type: String,
+    description: 'If "true", return only archived members (admin-only)',
+  })
+  @ApiQuery({
+    name: 'includeDeleted',
+    required: false,
+    type: String,
+    description: 'If "true", include archived members (admin-only)',
   })
   @ApiResponse({
     status: 200,
     description: 'Members list retrieved successfully',
     type: [UserResponseDto],
   })
-  async findAll(@CurrentTenant() tenantId: string): Promise<UserResponseDto[]> {
-    const users = await this.service.findAll(tenantId);
+  async findAll(
+    @CurrentTenant() tenantId: string,
+    @Query('deletedOnly') deletedOnly?: string,
+    @Query('includeDeleted') includeDeleted?: string,
+  ): Promise<UserResponseDto[]> {
+    const users = await this.service.findAll(tenantId, {
+      deletedOnly: deletedOnly === 'true',
+      includeDeleted: includeDeleted === 'true',
+    });
     return this.service.transformManyToDtos(users);
   }
 
@@ -118,6 +146,28 @@ export class UserController {
   @ApiResponse({ status: 404, description: 'Member not found' })
   async delete(@Param('id') userId: string, @CurrentTenant() tenantId: string): Promise<void> {
     await this.service.softDelete(userId, tenantId);
+  }
+
+  /**
+   * Restore archived member
+   * Requires admin or owner role
+   */
+  @Post(':id/restore')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'owner')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Restore archived member',
+    description: 'Restore a previously archived member (requires admin or owner role)',
+  })
+  @ApiParam({ name: 'id', description: 'User UUID' })
+  @ApiResponse({ status: 200, description: 'Member restored successfully', type: UserResponseDto })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Member not found' })
+  @ApiResponse({ status: 409, description: 'Member is already active' })
+  async restore(@Param('id') userId: string, @CurrentTenant() tenantId: string): Promise<UserResponseDto> {
+    const user = await this.service.restore(userId, tenantId);
+    return this.service.transformToDto(user);
   }
 
   /**

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsString, IsOptional, IsEnum, IsUUID, IsNotEmpty } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsUUID, IsNotEmpty, IsBooleanString } from 'class-validator';
 
 /**
  * Team member role enum
@@ -67,6 +67,9 @@ export class TeamUserDto {
 
   @ApiProperty({ description: 'User role' })
   role: string;
+
+  @ApiProperty({ description: 'Whether the user is archived (soft-deleted)' })
+  isDeleted: boolean;
 }
 
 /**
@@ -97,11 +100,32 @@ export class TeamResponseDto {
   @ApiProperty({ description: 'Number of tasks assigned to this team' })
   taskCount: number;
 
+  @ApiProperty({ description: 'Whether the team is archived (soft-deleted)' })
+  isDeleted: boolean;
+
   @ApiProperty({ description: 'Creation timestamp' })
   createdAt: Date;
 
   @ApiProperty({ description: 'Last update timestamp' })
   updatedAt: Date;
+
+  @ApiPropertyOptional({ description: 'Deletion timestamp (only present when item is archived)' })
+  deletedAt?: Date | null;
+}
+
+/**
+ * Query DTO for listing teams with optional archive filters
+ */
+export class TeamListQueryDto {
+  @ApiPropertyOptional({ description: 'If true, return only archived (soft-deleted) teams. Admin-only.' })
+  @IsOptional()
+  @IsBooleanString()
+  deletedOnly?: string;
+
+  @ApiPropertyOptional({ description: 'If true, include archived teams alongside active ones. Admin-only.' })
+  @IsOptional()
+  @IsBooleanString()
+  includeDeleted?: string;
 }
 
 /**

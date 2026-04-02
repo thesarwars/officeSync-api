@@ -20,10 +20,12 @@ import {
   ProjectResponseDto,
   LinkEmailDto,
   ProjectEmailResponseDto,
+  DeleteProjectQueryDto,
 } from './dto/project.dto';
 import { ProjectLabelToggleResponseDto } from './dto/label-toggle.dto';
 import { ProjectLabelToggleService } from './services/project-label-toggle.service';
-import { CurrentTenant, CurrentUser, type JwtPayload } from '../../common/decorators';
+import { CurrentTenant, CurrentUser, Roles, type JwtPayload } from '../../common/decorators';
+import { RolesGuard } from '../../common/guards/roles.guard';
 import { ContentService } from '../content/content.service';
 import {
   CreateCommentDto,
@@ -116,6 +118,18 @@ export class ProjectController {
     description: 'Field to sort paginated results by (name, identifier, updatedAt, createdAt; default: createdAt)',
   })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'], description: 'Sort order (default: desc)' })
+  @ApiQuery({
+    name: 'deletedOnly',
+    required: false,
+    type: String,
+    description: 'If "true", return only archived projects (admin-only)',
+  })
+  @ApiQuery({
+    name: 'includeDeleted',
+    required: false,
+    type: String,
+    description: 'If "true", include archived projects (admin-only)',
+  })
   @ApiResponse({
     status: 200,
     description: 'Projects retrieved successfully',
@@ -130,8 +144,20 @@ export class ProjectController {
     @Query('limit') limit?: number,
     @Query('sortBy') sortBy?: string,
     @Query('sortOrder') sortOrder?: 'asc' | 'desc',
+    @Query('deletedOnly') deletedOnly?: string,
+    @Query('includeDeleted') includeDeleted?: string,
   ): Promise<ProjectResponseDto[]> {
-    return this.service.findAll(tenantId, { search, statusId, priority, page, limit, sortBy, sortOrder });
+    return this.service.findAll(tenantId, {
+      search,
+      statusId,
+      priority,
+      page,
+      limit,
+      sortBy,
+      sortOrder,
+      deletedOnly: deletedOnly === 'true',
+      includeDeleted: includeDeleted === 'true',
+    });
   }
 
   /**
@@ -189,21 +215,48 @@ export class ProjectController {
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Delete a project',
-    description: 'Soft delete a project',
+    summary: 'Archive a project',
+    description: 'Soft delete (archive) a project. Use deleteTasks=true to also archive all tasks.',
   })
   @ApiParam({ name: 'id', description: 'Project UUID' })
+  @ApiQuery({
+    name: 'deleteTasks',
+    required: false,
+    type: String,
+    description: 'If "true", also archive all tasks in this project',
+  })
   @ApiResponse({
     status: 204,
-    description: 'Project deleted successfully',
+    description: 'Project archived successfully',
   })
   @ApiResponse({ status: 404, description: 'Project not found' })
   async remove(
     @CurrentTenant() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Param('id', ParseUUIDPipe) id: string,
+    @Query('deleteTasks') deleteTasks?: string,
   ): Promise<void> {
-    return this.service.remove(tenantId, id, user.id);
+    return this.service.remove(tenantId, id, user.id, deleteTasks === 'true');
+  }
+
+  @Post(':id/restore')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'owner')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Restore archived project',
+    description: 'Restore a previously archived project (requires admin/owner)',
+  })
+  @ApiParam({ name: 'id', description: 'Project UUID' })
+  @ApiResponse({ status: 200, description: 'Project restored successfully', type: ProjectResponseDto })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Project not found' })
+  @ApiResponse({ status: 409, description: 'Project is already active' })
+  async restore(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ProjectResponseDto> {
+    return this.service.restore(tenantId, id);
   }
 
   // ============================================================

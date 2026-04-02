@@ -1,5 +1,12 @@
-import { Injectable, Inject, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
-import { eq, and, isNull, inArray, or, sql, ilike, desc, asc } from 'drizzle-orm';
+import {
+  Injectable,
+  Inject,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  ConflictException,
+} from '@nestjs/common';
+import { eq, and, isNull, isNotNull, inArray, or, sql, ilike, desc, asc } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { Logger } from 'nestjs-pino';
@@ -51,14 +58,25 @@ export class UserService {
 
   /**
    * Get all members in tenant
+   * Supports optional archive filters (deletedOnly, includeDeleted)
    */
-  async findAll(tenantId: string): Promise<User[]> {
+  async findAll(tenantId: string, options?: { deletedOnly?: boolean; includeDeleted?: boolean }): Promise<User[]> {
     this.logger.log(`Finding all users in tenant: ${tenantId}`);
+
+    const conditions = [eq(users.tenantId, tenantId)];
+
+    if (options?.deletedOnly) {
+      conditions.push(isNotNull(users.deletedAt));
+    } else if (options?.includeDeleted) {
+      // No deletedAt filter — return both active and deleted
+    } else {
+      conditions.push(isNull(users.deletedAt));
+    }
 
     return this.db
       .select()
       .from(users)
-      .where(and(eq(users.tenantId, tenantId), isNull(users.deletedAt)));
+      .where(and(...conditions));
   }
 
   /**
@@ -267,6 +285,37 @@ export class UserService {
   }
 
   /**
+   * Restore a soft-deleted user
+   * Validates the user exists and is currently archived
+   */
+  async restore(userId: string, tenantId: string): Promise<User> {
+    this.logger.log(`Restoring user: ${userId} in tenant: ${tenantId}`);
+
+    const [user] = await this.db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)))
+      .limit(1);
+
+    if (!user) {
+      throw new NotFoundException(`Member with ID ${userId} not found`);
+    }
+
+    if (!user.deletedAt) {
+      throw new ConflictException('Member is already active');
+    }
+
+    const [restoredUser] = await this.db
+      .update(users)
+      .set({ deletedAt: null, updatedAt: new Date() })
+      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)))
+      .returning();
+
+    this.logger.log(`User restored successfully: ${userId}`);
+    return restoredUser;
+  }
+
+  /**
    * Check if user has specific role
    */
   async hasRole(userId: string, tenantId: string, role: UserRole): Promise<boolean> {
@@ -432,21 +481,31 @@ export class UserService {
         .from(tasks)
         .where(and(sql`${tasks.assignees} @> ARRAY[${user.id}]::uuid[]`, isNull(tasks.deletedAt))),
 
-      // Get team membership
+      // Get team membership (include archived teams with isDeleted flag)
       this.db
         .select({
           teamId: teams.id,
           teamName: teams.name,
           identifier: teams.identifier,
           role: teamMembers.role,
+          teamDeletedAt: teams.deletedAt,
         })
         .from(teamMembers)
         .innerJoin(teams, eq(teamMembers.teamId, teams.id))
-        .where(and(eq(teamMembers.userId, user.id), isNull(teamMembers.deletedAt), isNull(teams.deletedAt)))
+        .where(and(eq(teamMembers.userId, user.id), isNull(teamMembers.deletedAt)))
         .limit(1),
     ]);
 
-    const team = teamMembership.length > 0 ? teamMembership[0] : null;
+    const team =
+      teamMembership.length > 0
+        ? {
+            teamId: teamMembership[0].teamId,
+            teamName: teamMembership[0].teamName,
+            identifier: teamMembership[0].identifier,
+            role: teamMembership[0].role,
+            isDeleted: !!teamMembership[0].teamDeletedAt,
+          }
+        : null;
 
     return {
       id: user.id,
@@ -460,8 +519,10 @@ export class UserService {
       assignedProjectsCount: projectCountResult?.count || 0,
       assignedTasksCount: taskCountResult?.count || 0,
       lastSeenAt: user.lastSeenAt,
+      isDeleted: !!user.deletedAt,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
+      deletedAt: user.deletedAt,
     };
   }
 
@@ -533,7 +594,7 @@ export class UserService {
         .then((results) => new Map(results.map((r) => [r.userId, r.count]))),
     ]);
 
-    // Batch fetch team memberships for all users
+    // Batch fetch team memberships for all users (include archived teams with isDeleted flag)
     const teamMemberships = await this.db
       .select({
         userId: teamMembers.userId,
@@ -541,15 +602,16 @@ export class UserService {
         teamName: teams.name,
         identifier: teams.identifier,
         role: teamMembers.role,
+        teamDeletedAt: teams.deletedAt,
       })
       .from(teamMembers)
       .innerJoin(teams, eq(teamMembers.teamId, teams.id))
-      .where(and(inArray(teamMembers.userId, userIds), isNull(teamMembers.deletedAt), isNull(teams.deletedAt)));
+      .where(and(inArray(teamMembers.userId, userIds), isNull(teamMembers.deletedAt)));
 
     // Build a map of userId -> first team membership
     const teamMap = new Map<
       string,
-      { teamId: string; teamName: string; identifier: string; role: 'lead' | 'member' }
+      { teamId: string; teamName: string; identifier: string; role: 'lead' | 'member'; isDeleted: boolean }
     >();
     for (const tm of teamMemberships) {
       if (!teamMap.has(tm.userId)) {
@@ -558,6 +620,7 @@ export class UserService {
           teamName: tm.teamName,
           identifier: tm.identifier,
           role: tm.role,
+          isDeleted: !!tm.teamDeletedAt,
         });
       }
     }
@@ -575,8 +638,10 @@ export class UserService {
       assignedProjectsCount: projectCounts.get(user.id) || 0,
       assignedTasksCount: taskCounts.get(user.id) || 0,
       lastSeenAt: user.lastSeenAt,
+      isDeleted: !!user.deletedAt,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
+      deletedAt: user.deletedAt,
     }));
   }
 

@@ -1,5 +1,17 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { TeamService } from './team.service';
 import {
   CreateTeamDto,
@@ -8,6 +20,7 @@ import {
   AddTeamMemberDto,
   UpdateTeamMemberDto,
   TeamMemberResponseDto,
+  TeamListQueryDto,
 } from './dto/team.dto';
 import { CurrentTenant, CurrentUser, Roles } from '../../common/decorators';
 import type { JwtPayload } from '../../common/decorators';
@@ -36,10 +49,32 @@ export class TeamController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'List all teams', description: 'Get all teams in the tenant' })
+  @ApiOperation({
+    summary: 'List all teams',
+    description: 'Get all teams in the tenant. Use deletedOnly/includeDeleted for archive management (admin-only).',
+  })
+  @ApiQuery({
+    name: 'deletedOnly',
+    required: false,
+    type: String,
+    description: 'If "true", return only archived teams (admin-only)',
+  })
+  @ApiQuery({
+    name: 'includeDeleted',
+    required: false,
+    type: String,
+    description: 'If "true", include archived teams (admin-only)',
+  })
   @ApiResponse({ status: 200, description: 'Teams retrieved successfully', type: [TeamResponseDto] })
-  async findAll(@CurrentTenant() tenantId: string): Promise<TeamResponseDto[]> {
-    return this.service.findAll(tenantId);
+  async findAll(
+    @CurrentTenant() tenantId: string,
+    @Query('deletedOnly') deletedOnly?: string,
+    @Query('includeDeleted') includeDeleted?: string,
+  ): Promise<TeamResponseDto[]> {
+    return this.service.findAll(tenantId, {
+      deletedOnly: deletedOnly === 'true',
+      includeDeleted: includeDeleted === 'true',
+    });
   }
 
   @Get(':id')
@@ -68,13 +103,30 @@ export class TeamController {
   @UseGuards(RolesGuard)
   @Roles('admin', 'owner')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete team', description: 'Soft delete a team (requires admin/owner)' })
+  @ApiOperation({ summary: 'Archive team', description: 'Soft delete (archive) a team (requires admin/owner)' })
   @ApiParam({ name: 'id', description: 'Team UUID' })
-  @ApiResponse({ status: 204, description: 'Team deleted successfully' })
+  @ApiResponse({ status: 204, description: 'Team archived successfully' })
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   @ApiResponse({ status: 404, description: 'Team not found' })
   async delete(@Param('id') teamId: string, @CurrentTenant() tenantId: string): Promise<void> {
     await this.service.softDelete(teamId, tenantId);
+  }
+
+  @Post(':id/restore')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'owner')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Restore archived team',
+    description: 'Restore a previously archived team (requires admin/owner)',
+  })
+  @ApiParam({ name: 'id', description: 'Team UUID' })
+  @ApiResponse({ status: 200, description: 'Team restored successfully', type: TeamResponseDto })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Team not found' })
+  @ApiResponse({ status: 409, description: 'Team is already active' })
+  async restore(@Param('id') teamId: string, @CurrentTenant() tenantId: string): Promise<TeamResponseDto> {
+    return this.service.restore(teamId, tenantId);
   }
 
   @Get(':id/members')

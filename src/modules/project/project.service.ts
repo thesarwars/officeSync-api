@@ -7,7 +7,7 @@ import {
   Logger,
   forwardRef,
 } from '@nestjs/common';
-import { eq, and, isNull, inArray, desc, asc, sql, or, ilike } from 'drizzle-orm';
+import { eq, and, isNull, isNotNull, inArray, desc, asc, sql, or, ilike } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { projects, projectEmails, Project, ProjectEmail } from './schema/project.schema';
@@ -47,6 +47,8 @@ interface QueryParams {
   limit?: number;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
+  deletedOnly?: boolean;
+  includeDeleted?: boolean;
 }
 
 /**
@@ -75,6 +77,9 @@ export class ProjectService {
    */
   async create(tenantId: string, userId: string, createDto: CreateProjectDto): Promise<ProjectResponseDto> {
     this.logger.log(`Creating project for tenant: ${tenantId}`);
+
+    // Validate assignees and lead are not archived
+    await this.validateAssigneesNotArchived(createDto.assignees, createDto.leadId);
 
     // Generate identifier if not provided
     const identifier = createDto.identifier
@@ -200,7 +205,16 @@ export class ProjectService {
     this.logger.log(`Finding all projects for tenant: ${tenantId}`);
 
     // Build where conditions
-    const conditions = [eq(projects.tenantId, tenantId), isNull(projects.deletedAt)];
+    const conditions = [eq(projects.tenantId, tenantId)];
+
+    // Apply archive filters
+    if (queryParams?.deletedOnly) {
+      conditions.push(isNotNull(projects.deletedAt));
+    } else if (queryParams?.includeDeleted) {
+      // No deletedAt filter — return both active and deleted
+    } else {
+      conditions.push(isNull(projects.deletedAt));
+    }
 
     // Add search filter if provided (searches name and identifier)
     if (queryParams?.search) {
@@ -349,6 +363,9 @@ export class ProjectService {
         throw new ConflictException(`Project identifier "${updateDto.identifier}" already exists`);
       }
     }
+
+    // Validate new assignees and lead are not archived
+    await this.validateAssigneesNotArchived(updateDto.assignees, updateDto.leadId);
 
     // Destructure fileIds and labelIds from updateDto to handle separately
     const { fileIds, labelIds, ...projectUpdateData } = updateDto;
@@ -638,12 +655,29 @@ export class ProjectService {
 
   /**
    * Soft delete a project
+   * Optionally cascade-deletes all tasks in the project
    */
-  async remove(tenantId: string, projectId: string, userId: string): Promise<void> {
+  async remove(tenantId: string, projectId: string, userId: string, deleteTasks?: boolean): Promise<void> {
     this.logger.log(`Soft deleting project: ${projectId} for tenant: ${tenantId}`);
 
     // Verify project exists
     await this.findOne(tenantId, projectId);
+
+    // Cascade delete tasks if requested
+    if (deleteTasks) {
+      const projectTasks = await this.db
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(and(eq(tasks.projectId, projectId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)));
+
+      for (const task of projectTasks) {
+        await this.db
+          .update(tasks)
+          .set({ updatedBy: userId, deletedAt: new Date(), updatedAt: new Date() })
+          .where(eq(tasks.id, task.id));
+      }
+      this.logger.log(`Cascade archived ${projectTasks.length} task(s) for project: ${projectId}`);
+    }
 
     await this.db
       .update(projects)
@@ -655,6 +689,59 @@ export class ProjectService {
       .where(eq(projects.id, projectId));
 
     this.logger.log(`Project soft deleted successfully: ${projectId}`);
+  }
+
+  /**
+   * Restore a soft-deleted project
+   * Validates the project exists and is currently archived
+   */
+  async restore(tenantId: string, projectId: string): Promise<ProjectResponseDto> {
+    this.logger.log(`Restoring project: ${projectId} for tenant: ${tenantId}`);
+
+    const [project] = await this.db
+      .select()
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.tenantId, tenantId)))
+      .limit(1);
+
+    if (!project) {
+      throw new NotFoundException('Project not found');
+    }
+
+    if (!project.deletedAt) {
+      throw new ConflictException('Project is already active');
+    }
+
+    const [restoredProject] = await this.db
+      .update(projects)
+      .set({ deletedAt: null, updatedAt: new Date() })
+      .where(eq(projects.id, projectId))
+      .returning();
+
+    this.logger.log(`Project restored successfully: ${projectId}`);
+    return this.transformToResponseDto(restoredProject);
+  }
+
+  /**
+   * Validate that assignees and lead are not archived users
+   * Called during create and update to block new assignments to archived members
+   */
+  async validateAssigneesNotArchived(assignees?: string[], leadId?: string): Promise<void> {
+    const idsToCheck: string[] = [];
+    if (leadId) idsToCheck.push(leadId);
+    if (assignees && assignees.length > 0) idsToCheck.push(...assignees);
+
+    if (idsToCheck.length === 0) return;
+
+    const uniqueIds = [...new Set(idsToCheck)];
+    const archivedUsers = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(inArray(users.id, uniqueIds), isNotNull(users.deletedAt)));
+
+    if (archivedUsers.length > 0) {
+      throw new BadRequestException('Cannot assign an archived member to a project');
+    }
   }
 
   /**
@@ -1024,7 +1111,7 @@ export class ProjectService {
       status = statusData || null;
     }
 
-    // Fetch team if teamId exists
+    // Fetch team if teamId exists (include deleted — show with isDeleted flag)
     let team: ProjectTeamDto | null = null;
     if (project.teamId) {
       const [teamData] = await this.db
@@ -1033,11 +1120,20 @@ export class ProjectService {
           name: teams.name,
           identifier: teams.identifier,
           icon: teams.icon,
+          deletedAt: teams.deletedAt,
         })
         .from(teams)
-        .where(and(eq(teams.id, project.teamId), isNull(teams.deletedAt)))
+        .where(eq(teams.id, project.teamId))
         .limit(1);
-      team = teamData || null;
+      if (teamData) {
+        team = {
+          id: teamData.id,
+          name: teamData.name,
+          identifier: teamData.identifier,
+          icon: teamData.icon,
+          isDeleted: !!teamData.deletedAt,
+        };
+      }
     }
 
     // Collect all user IDs (lead + assignees + creator) to fetch counts in batch
@@ -1113,7 +1209,7 @@ export class ProjectService {
       taskCounts = taskCountsResult;
     }
 
-    // Fetch lead if leadId exists
+    // Fetch lead if leadId exists (include deleted — show with isDeleted flag)
     let lead: ProjectUserDto | null = null;
     if (project.leadId) {
       const [leadData] = await this.db
@@ -1123,20 +1219,26 @@ export class ProjectService {
           email: users.email,
           avatarUrl: users.avatarUrl,
           role: users.role,
+          deletedAt: users.deletedAt,
         })
         .from(users)
-        .where(and(eq(users.id, project.leadId), isNull(users.deletedAt)))
+        .where(eq(users.id, project.leadId))
         .limit(1);
       if (leadData) {
         lead = {
-          ...leadData,
+          id: leadData.id,
+          displayName: leadData.displayName,
+          email: leadData.email,
+          avatarUrl: leadData.avatarUrl,
+          role: leadData.role,
           assignedProjectsCount: projectCounts.get(leadData.id) || 0,
           assignedTasksCount: taskCounts.get(leadData.id) || 0,
+          isDeleted: !!leadData.deletedAt,
         };
       }
     }
 
-    // Fetch assignees (all user IDs in the assignees array)
+    // Fetch assignees (include deleted — show with isDeleted flag)
     let assigneesList: ProjectUserDto[] = [];
     if (project.assignees && project.assignees.length > 0) {
       const assigneesData = await this.db
@@ -1146,17 +1248,23 @@ export class ProjectService {
           email: users.email,
           avatarUrl: users.avatarUrl,
           role: users.role,
+          deletedAt: users.deletedAt,
         })
         .from(users)
-        .where(and(inArray(users.id, project.assignees), isNull(users.deletedAt)));
+        .where(inArray(users.id, project.assignees));
       assigneesList = assigneesData.map((assignee) => ({
-        ...assignee,
+        id: assignee.id,
+        displayName: assignee.displayName,
+        email: assignee.email,
+        avatarUrl: assignee.avatarUrl,
+        role: assignee.role,
         assignedProjectsCount: projectCounts.get(assignee.id) || 0,
         assignedTasksCount: taskCounts.get(assignee.id) || 0,
+        isDeleted: !!assignee.deletedAt,
       }));
     }
 
-    // Fetch creator (createdBy)
+    // Fetch creator (include deleted — gracefully handle)
     const [creatorData] = await this.db
       .select({
         id: users.id,
@@ -1164,20 +1272,24 @@ export class ProjectService {
         email: users.email,
         avatarUrl: users.avatarUrl,
         role: users.role,
+        deletedAt: users.deletedAt,
       })
       .from(users)
-      .where(and(eq(users.id, project.createdBy), isNull(users.deletedAt)))
+      .where(eq(users.id, project.createdBy))
       .limit(1);
 
-    if (!creatorData) {
-      throw new NotFoundException('Project creator not found');
-    }
-
-    const creator: ProjectUserDto = {
-      ...creatorData,
-      assignedProjectsCount: projectCounts.get(creatorData.id) || 0,
-      assignedTasksCount: taskCounts.get(creatorData.id) || 0,
-    };
+    const creator: ProjectUserDto | null = creatorData
+      ? {
+          id: creatorData.id,
+          displayName: creatorData.displayName,
+          email: creatorData.email,
+          avatarUrl: creatorData.avatarUrl,
+          role: creatorData.role,
+          assignedProjectsCount: projectCounts.get(creatorData.id) || 0,
+          assignedTasksCount: taskCounts.get(creatorData.id) || 0,
+          isDeleted: !!creatorData.deletedAt,
+        }
+      : null;
 
     // Fetch active labels with full details
     const activeLabelData = await this.db
@@ -1272,12 +1384,14 @@ export class ProjectService {
       team,
       lead,
       assignees: assigneesList,
-      createdBy: creator,
+      createdBy: creator!,
       createdAt: project.createdAt,
       updatedAt: project.updatedAt,
       activeLabels,
       latestUpdate,
       taskCount,
+      isDeleted: !!project.deletedAt,
+      deletedAt: project.deletedAt,
     };
   }
 
@@ -1297,7 +1411,7 @@ export class ProjectService {
     const linkedByIds = [...new Set(projectEmails.map((pe) => pe.linkedBy))];
     const conversationIds = projectEmails.map((pe) => pe.conversationId);
 
-    // Batch fetch users who linked the emails
+    // Batch fetch users who linked the emails (include deleted)
     const linkedByUsersData = await this.db
       .select({
         id: users.id,
@@ -1305,9 +1419,10 @@ export class ProjectService {
         email: users.email,
         avatarUrl: users.avatarUrl,
         role: users.role,
+        deletedAt: users.deletedAt,
       })
       .from(users)
-      .where(and(inArray(users.id, linkedByIds), isNull(users.deletedAt)));
+      .where(inArray(users.id, linkedByIds));
 
     // Batch fetch assignment counts for all linkedBy users
     const [projectCounts, taskCounts] = await Promise.all([
@@ -1371,9 +1486,14 @@ export class ProjectService {
       linkedByUsersData.map((u) => [
         u.id,
         {
-          ...u,
+          id: u.id,
+          displayName: u.displayName,
+          email: u.email,
+          avatarUrl: u.avatarUrl,
+          role: u.role,
           assignedProjectsCount: projectCounts.get(u.id) || 0,
           assignedTasksCount: taskCounts.get(u.id) || 0,
+          isDeleted: !!u.deletedAt,
         } as ProjectEmailUserDto,
       ]),
     );

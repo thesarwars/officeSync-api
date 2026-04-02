@@ -1,5 +1,15 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
-import { IsString, IsOptional, IsEnum, IsUUID, IsArray, IsNumber, IsDateString, Min } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsEnum,
+  IsUUID,
+  IsArray,
+  IsNumber,
+  IsDateString,
+  Min,
+  IsBooleanString,
+} from 'class-validator';
 import { Exclude, Expose } from 'class-transformer';
 import { ProjectUpdateResponseDto } from '../../content/dto/content.dto';
 
@@ -140,6 +150,9 @@ export class ProjectUserDto {
 
   @ApiProperty({ description: 'Number of tasks assigned to this user' })
   assignedTasksCount: number;
+
+  @ApiProperty({ description: 'Whether the user is archived (soft-deleted)' })
+  isDeleted: boolean;
 }
 
 /**
@@ -157,6 +170,9 @@ export class ProjectTeamDto {
 
   @ApiPropertyOptional({ description: 'Team icon' })
   icon?: string | null;
+
+  @ApiProperty({ description: 'Whether the team is archived (soft-deleted)' })
+  isDeleted: boolean;
 }
 
 /**
@@ -259,6 +275,22 @@ export class ProjectResponseDto {
 
   @ApiProperty({ description: 'Number of tasks in this project' })
   taskCount: number;
+
+  @ApiProperty({ description: 'Whether the project is archived (soft-deleted)' })
+  isDeleted: boolean;
+
+  @ApiPropertyOptional({ description: 'Deletion timestamp (only present when item is archived)' })
+  deletedAt?: Date | string | null;
+}
+
+/**
+ * Query DTO for delete project options
+ */
+export class DeleteProjectQueryDto {
+  @ApiPropertyOptional({ description: 'If true, also archive all tasks in this project' })
+  @IsOptional()
+  @IsBooleanString()
+  deleteTasks?: string;
 }
 
 /**
@@ -299,6 +331,9 @@ export class ProjectEmailUserDto {
 
   @ApiProperty({ description: 'Number of tasks assigned to this user' })
   assignedTasksCount: number;
+
+  @ApiProperty({ description: 'Whether the user is archived (soft-deleted)' })
+  isDeleted: boolean;
 }
 
 /**

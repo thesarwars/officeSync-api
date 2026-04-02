@@ -1,5 +1,15 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
-import { IsString, IsOptional, IsEnum, IsUUID, IsArray, IsDateString, IsNumber, Min } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsEnum,
+  IsUUID,
+  IsArray,
+  IsDateString,
+  IsNumber,
+  Min,
+  IsBooleanString,
+} from 'class-validator';
 
 /**
  * Task priority enum (shared with Project)
@@ -131,6 +141,9 @@ export class TaskUserDto {
 
   @ApiProperty({ description: 'Number of tasks assigned to this user' })
   assignedTasksCount: number;
+
+  @ApiProperty({ description: 'Whether the user is archived (soft-deleted)' })
+  isDeleted: boolean;
 }
 
 /**
@@ -148,6 +161,9 @@ export class TaskTeamDto {
 
   @ApiPropertyOptional({ description: 'Team icon' })
   icon?: string | null;
+
+  @ApiProperty({ description: 'Whether the team is archived (soft-deleted)' })
+  isDeleted: boolean;
 }
 
 /**
@@ -182,6 +198,9 @@ export class TaskProjectDto {
 
   @ApiPropertyOptional({ description: 'Project icon' })
   icon?: string | null;
+
+  @ApiProperty({ description: 'Whether the project is archived (soft-deleted)' })
+  isDeleted: boolean;
 }
 
 /**
@@ -205,6 +224,9 @@ export class ParentTaskDto {
 
   @ApiProperty({ description: 'Number of sub-tasks under the parent task' })
   subTaskCount: number;
+
+  @ApiProperty({ description: 'Whether the parent task is archived (soft-deleted)' })
+  isDeleted: boolean;
 }
 
 /**
@@ -287,6 +309,22 @@ export class TaskResponseDto {
 
   @ApiProperty({ description: 'Number of sub-tasks under this task' })
   subTaskCount: number;
+
+  @ApiProperty({ description: 'Whether the task is archived (soft-deleted)' })
+  isDeleted: boolean;
+
+  @ApiPropertyOptional({ description: 'Deletion timestamp (only present when item is archived)' })
+  deletedAt?: Date | string | null;
+}
+
+/**
+ * Query DTO for delete task options
+ */
+export class DeleteTaskQueryDto {
+  @ApiPropertyOptional({ description: 'If true, also archive all sub-tasks of this task' })
+  @IsOptional()
+  @IsBooleanString()
+  deleteSubTasks?: string;
 }
 
 /**

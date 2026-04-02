@@ -1,5 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsString, IsOptional, IsEnum, IsUrl, IsObject, ValidateNested, IsBoolean } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsEnum,
+  IsUrl,
+  IsObject,
+  ValidateNested,
+  IsBoolean,
+  IsBooleanString,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 
 /**
@@ -150,6 +159,9 @@ export class UserTeamDto {
 
   @ApiProperty({ description: 'Role in team', enum: ['lead', 'member'] })
   role: 'lead' | 'member';
+
+  @ApiProperty({ description: 'Whether the team is archived (soft-deleted)' })
+  isDeleted: boolean;
 }
 
 export class UserResponseDto {
@@ -186,11 +198,32 @@ export class UserResponseDto {
   @ApiPropertyOptional({ description: 'Last seen timestamp' })
   lastSeenAt?: Date | null;
 
+  @ApiProperty({ description: 'Whether the member is archived (soft-deleted)' })
+  isDeleted: boolean;
+
   @ApiProperty({ description: 'Creation timestamp' })
   createdAt: Date;
 
   @ApiProperty({ description: 'Last update timestamp' })
   updatedAt: Date;
+
+  @ApiPropertyOptional({ description: 'Deletion timestamp (only present when item is archived)' })
+  deletedAt?: Date | null;
+}
+
+/**
+ * Query DTO for listing members with optional archive filters
+ */
+export class MemberListQueryDto {
+  @ApiPropertyOptional({ description: 'If true, return only archived (soft-deleted) members. Admin-only.' })
+  @IsOptional()
+  @IsBooleanString()
+  deletedOnly?: string;
+
+  @ApiPropertyOptional({ description: 'If true, include archived members alongside active ones. Admin-only.' })
+  @IsOptional()
+  @IsBooleanString()
+  includeDeleted?: string;
 }
 
 /**

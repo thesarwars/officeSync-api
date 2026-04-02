@@ -1,5 +1,5 @@
 import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
-import { eq, and, isNull, inArray, or, sql } from 'drizzle-orm';
+import { eq, and, isNull, isNotNull, inArray, or, sql } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { Logger } from 'nestjs-pino';
@@ -59,12 +59,26 @@ export class TeamService {
 
   /**
    * Get all teams in tenant
+   * Supports optional archive filters (deletedOnly, includeDeleted)
    */
-  async findAll(tenantId: string): Promise<TeamResponseDto[]> {
+  async findAll(
+    tenantId: string,
+    options?: { deletedOnly?: boolean; includeDeleted?: boolean },
+  ): Promise<TeamResponseDto[]> {
+    const conditions = [eq(teams.tenantId, tenantId)];
+
+    if (options?.deletedOnly) {
+      conditions.push(isNotNull(teams.deletedAt));
+    } else if (options?.includeDeleted) {
+      // No deletedAt filter — return both active and deleted
+    } else {
+      conditions.push(isNull(teams.deletedAt));
+    }
+
     const allTeams = await this.db
       .select()
       .from(teams)
-      .where(and(eq(teams.tenantId, tenantId), isNull(teams.deletedAt)));
+      .where(and(...conditions));
 
     return Promise.all(allTeams.map((team) => this.transformTeamToDto(team)));
   }
@@ -139,6 +153,37 @@ export class TeamService {
   }
 
   /**
+   * Restore a soft-deleted team
+   * Validates the team exists and is currently archived
+   */
+  async restore(teamId: string, tenantId: string): Promise<TeamResponseDto> {
+    this.logger.log(`Restoring team: ${teamId} in tenant: ${tenantId}`);
+
+    const [team] = await this.db
+      .select()
+      .from(teams)
+      .where(and(eq(teams.id, teamId), eq(teams.tenantId, tenantId)))
+      .limit(1);
+
+    if (!team) {
+      throw new NotFoundException(`Team with ID ${teamId} not found`);
+    }
+
+    if (!team.deletedAt) {
+      throw new ConflictException('Team is already active');
+    }
+
+    const [restoredTeam] = await this.db
+      .update(teams)
+      .set({ deletedAt: null, updatedAt: new Date() })
+      .where(and(eq(teams.id, teamId), eq(teams.tenantId, tenantId)))
+      .returning();
+
+    this.logger.log(`Team restored successfully: ${teamId}`);
+    return this.transformTeamToDto(restoredTeam);
+  }
+
+  /**
    * Get team members
    * Optimized: Batch fetches users and assignment counts for all members
    */
@@ -160,7 +205,7 @@ export class TeamService {
 
     // Batch fetch: users, project assignments, task assignments
     const [usersData, projectCounts, taskCounts] = await Promise.all([
-      // Fetch all users
+      // Fetch all users (include deleted — show with isDeleted flag)
       this.db
         .select({
           id: users.id,
@@ -168,9 +213,10 @@ export class TeamService {
           email: users.email,
           avatarUrl: users.avatarUrl,
           role: users.role,
+          deletedAt: users.deletedAt,
         })
         .from(users)
-        .where(and(inArray(users.id, userIds), isNull(users.deletedAt))),
+        .where(inArray(users.id, userIds)),
 
       // Count projects per user (assignees or lead)
       this.db
@@ -230,15 +276,27 @@ export class TeamService {
 
     const userMap = new Map(usersData.map((u) => [u.id, u]));
 
-    // Transform members with all cached data
-    return members.map((member) => ({
-      id: member.id,
-      user: userMap.get(member.userId)!,
-      role: member.role,
-      assignedProjectsCount: projectCounts.get(member.userId) || 0,
-      assignedTasksCount: taskCounts.get(member.userId) || 0,
-      joinedAt: member.joinedAt,
-    }));
+    // Transform members with all cached data (include isDeleted flag)
+    return members
+      .filter((member) => userMap.has(member.userId))
+      .map((member) => {
+        const user = userMap.get(member.userId)!;
+        return {
+          id: member.id,
+          user: {
+            id: user.id,
+            displayName: user.displayName,
+            email: user.email,
+            avatarUrl: user.avatarUrl,
+            role: user.role,
+            isDeleted: !!user.deletedAt,
+          },
+          role: member.role,
+          assignedProjectsCount: projectCounts.get(member.userId) || 0,
+          assignedTasksCount: taskCounts.get(member.userId) || 0,
+          joinedAt: member.joinedAt,
+        };
+      });
   }
 
   /**
@@ -320,7 +378,7 @@ export class TeamService {
   private async transformTeamToDto(team: Team): Promise<TeamResponseDto> {
     // Batch fetch: creator, member count, project count, task count
     const [[creatorData], [memberCountResult], [projectCountResult], [taskCountResult]] = await Promise.all([
-      // Fetch creator
+      // Fetch creator (include deleted users — show with isDeleted flag)
       this.db
         .select({
           id: users.id,
@@ -328,9 +386,10 @@ export class TeamService {
           email: users.email,
           avatarUrl: users.avatarUrl,
           role: users.role,
+          deletedAt: users.deletedAt,
         })
         .from(users)
-        .where(and(eq(users.id, team.createdBy), isNull(users.deletedAt)))
+        .where(eq(users.id, team.createdBy))
         .limit(1),
 
       // Count team members
@@ -352,21 +411,30 @@ export class TeamService {
         .where(and(eq(tasks.teamId, team.id), isNull(tasks.deletedAt))),
     ]);
 
-    if (!creatorData) {
-      throw new NotFoundException('Team creator not found');
-    }
+    const creator = creatorData
+      ? {
+          id: creatorData.id,
+          displayName: creatorData.displayName,
+          email: creatorData.email,
+          avatarUrl: creatorData.avatarUrl,
+          role: creatorData.role,
+          isDeleted: !!creatorData.deletedAt,
+        }
+      : null;
 
     return {
       id: team.id,
       name: team.name,
       identifier: team.identifier,
       icon: team.icon,
-      creator: creatorData,
+      creator: creator!,
       memberCount: memberCountResult?.count || 0,
       projectCount: projectCountResult?.count || 0,
       taskCount: taskCountResult?.count || 0,
+      isDeleted: !!team.deletedAt,
       createdAt: team.createdAt,
       updatedAt: team.updatedAt,
+      deletedAt: team.deletedAt,
     };
   }
 
@@ -374,9 +442,9 @@ export class TeamService {
    * Transform team member to DTO with related objects and assignment counts
    */
   private async transformTeamMemberToDto(member: TeamMember): Promise<TeamMemberResponseDto> {
-    // Batch fetch: user, assigned project count, assigned task count
+    // Batch fetch: user (include deleted), assigned project count, assigned task count
     const [[userData], [projectCountResult], [taskCountResult]] = await Promise.all([
-      // Fetch user
+      // Fetch user (include deleted — show with isDeleted flag)
       this.db
         .select({
           id: users.id,
@@ -384,9 +452,10 @@ export class TeamService {
           email: users.email,
           avatarUrl: users.avatarUrl,
           role: users.role,
+          deletedAt: users.deletedAt,
         })
         .from(users)
-        .where(and(eq(users.id, member.userId), isNull(users.deletedAt)))
+        .where(eq(users.id, member.userId))
         .limit(1),
 
       // Count projects where user is in assignees array or is lead
@@ -413,7 +482,14 @@ export class TeamService {
 
     return {
       id: member.id,
-      user: userData,
+      user: {
+        id: userData.id,
+        displayName: userData.displayName,
+        email: userData.email,
+        avatarUrl: userData.avatarUrl,
+        role: userData.role,
+        isDeleted: !!userData.deletedAt,
+      },
       role: member.role,
       assignedProjectsCount: projectCountResult?.count || 0,
       assignedTasksCount: taskCountResult?.count || 0,

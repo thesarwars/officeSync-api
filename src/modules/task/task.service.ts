@@ -7,7 +7,7 @@ import {
   forwardRef,
   Logger,
 } from '@nestjs/common';
-import { eq, and, isNull, or, inArray, desc, asc, sql, ilike } from 'drizzle-orm';
+import { eq, and, isNull, isNotNull, or, inArray, desc, asc, sql, ilike } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { tasks, taskEmails, taskSequences, Task, TaskEmail } from './schema/task.schema';
@@ -52,6 +52,8 @@ interface QueryParams {
   limit?: number;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
+  deletedOnly?: boolean;
+  includeDeleted?: boolean;
 }
 
 /**
@@ -87,6 +89,9 @@ export class TaskService {
    */
   async create(tenantId: string, userId: string, createDto: CreateTaskDto): Promise<TaskResponseDto> {
     this.logger.log(`Creating task for tenant: ${tenantId}`);
+
+    // Validate assignees are not archived
+    await this.validateAssigneesNotArchived(createDto.assignees);
 
     // Generate task identifier
     let taskIdentifier: string;
@@ -269,7 +274,16 @@ export class TaskService {
   async findAll(tenantId: string, projectId?: string, queryParams?: QueryParams): Promise<TaskResponseDto[]> {
     this.logger.log(`Finding all tasks for tenant: ${tenantId}`);
 
-    const conditions = [eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)];
+    const conditions = [eq(tasks.tenantId, tenantId)];
+
+    // Apply archive filters
+    if (queryParams?.deletedOnly) {
+      conditions.push(isNotNull(tasks.deletedAt));
+    } else if (queryParams?.includeDeleted) {
+      // No deletedAt filter — return both active and deleted
+    } else {
+      conditions.push(isNull(tasks.deletedAt));
+    }
 
     if (projectId) {
       conditions.push(eq(tasks.projectId, projectId));
@@ -434,6 +448,9 @@ export class TaskService {
         throw new BadRequestException('A task cannot be its own parent');
       }
     }
+
+    // Validate new assignees are not archived
+    await this.validateAssigneesNotArchived(updateDto.assignees);
 
     // Extract fileIds and labelIds before updating task
     const { fileIds, labelIds, ...taskUpdateData } = updateDto;
@@ -750,17 +767,35 @@ export class TaskService {
 
   /**
    * Soft delete a task
+   * Optionally cascade-deletes sub-tasks when deleteSubTasks is true
    */
-  async remove(tenantId: string, taskId: string, userId: string): Promise<void> {
+  async remove(tenantId: string, taskId: string, userId: string, deleteSubTasks?: boolean): Promise<void> {
     this.logger.log(`Soft deleting task: ${taskId} for tenant: ${tenantId}`);
 
     // Verify task exists and get its details
     const task = await this.findOne(tenantId, taskId);
 
     // Check if task has sub-tasks
-    const subTasks = await this.findSubTasks(tenantId, taskId);
+    const subTasks = await this.db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(eq(tasks.parentTaskId, taskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)));
+
     if (subTasks.length > 0) {
-      throw new BadRequestException('Cannot delete task with sub-tasks. Delete sub-tasks first.');
+      if (deleteSubTasks) {
+        // Cascade delete sub-tasks
+        for (const subTask of subTasks) {
+          await this.db
+            .update(tasks)
+            .set({ updatedBy: userId, deletedAt: new Date(), updatedAt: new Date() })
+            .where(eq(tasks.id, subTask.id));
+        }
+        this.logger.log(`Cascade archived ${subTasks.length} sub-task(s) for task: ${taskId}`);
+      } else {
+        throw new BadRequestException(
+          'Cannot archive task with sub-tasks. Archive sub-tasks first or use deleteSubTasks=true.',
+        );
+      }
     }
 
     await this.db
@@ -778,6 +813,81 @@ export class TaskService {
     }
 
     this.logger.log(`Task soft deleted successfully: ${taskId}`);
+  }
+
+  /**
+   * Restore a soft-deleted task
+   * Validates parent task and project are active before restoring
+   */
+  async restore(tenantId: string, taskId: string): Promise<TaskResponseDto> {
+    this.logger.log(`Restoring task: ${taskId} for tenant: ${tenantId}`);
+
+    const [task] = await this.db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, taskId), eq(tasks.tenantId, tenantId)))
+      .limit(1);
+
+    if (!task) {
+      throw new NotFoundException('Task not found');
+    }
+
+    if (!task.deletedAt) {
+      throw new ConflictException('Task is already active');
+    }
+
+    // Validate parent task is active (if task has a parent)
+    if (task.parentTaskId) {
+      const [parentTask] = await this.db
+        .select({ id: tasks.id, deletedAt: tasks.deletedAt })
+        .from(tasks)
+        .where(eq(tasks.id, task.parentTaskId))
+        .limit(1);
+
+      if (parentTask?.deletedAt) {
+        throw new BadRequestException('Parent task is archived. Restore the parent task first.');
+      }
+    }
+
+    // Validate project is active (if task belongs to a project)
+    if (task.projectId) {
+      const [project] = await this.db
+        .select({ id: projects.id, deletedAt: projects.deletedAt })
+        .from(projects)
+        .where(eq(projects.id, task.projectId))
+        .limit(1);
+
+      if (project?.deletedAt) {
+        throw new BadRequestException('Associated project is archived. Restore the project first.');
+      }
+    }
+
+    const [restoredTask] = await this.db
+      .update(tasks)
+      .set({ deletedAt: null, updatedAt: new Date() })
+      .where(eq(tasks.id, taskId))
+      .returning();
+
+    this.logger.log(`Task restored successfully: ${taskId}`);
+    return this.transformToResponseDto(restoredTask);
+  }
+
+  /**
+   * Validate that assignees are not archived users
+   * Called during create and update to block new assignments to archived members
+   */
+  async validateAssigneesNotArchived(assignees?: string[]): Promise<void> {
+    if (!assignees || assignees.length === 0) return;
+
+    const uniqueIds = [...new Set(assignees)];
+    const archivedUsers = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(inArray(users.id, uniqueIds), isNotNull(users.deletedAt)));
+
+    if (archivedUsers.length > 0) {
+      throw new BadRequestException('Cannot assign an archived member to a task');
+    }
   }
 
   /**
@@ -1057,7 +1167,7 @@ export class TaskService {
    * Fetches project, status, team, assignees, creator, and parent task identifier in optimized queries
    */
   private async transformToResponseDto(task: Task): Promise<TaskResponseDto> {
-    // Fetch project if projectId exists
+    // Fetch project if projectId exists (include deleted — show with isDeleted flag)
     let project: TaskProjectDto | null = null;
     if (task.projectId) {
       const [projectData] = await this.db
@@ -1066,14 +1176,23 @@ export class TaskService {
           name: projects.name,
           identifier: projects.identifier,
           icon: projects.icon,
+          deletedAt: projects.deletedAt,
         })
         .from(projects)
-        .where(and(eq(projects.id, task.projectId), isNull(projects.deletedAt)))
+        .where(eq(projects.id, task.projectId))
         .limit(1);
-      project = projectData || null;
+      if (projectData) {
+        project = {
+          id: projectData.id,
+          name: projectData.name,
+          identifier: projectData.identifier,
+          icon: projectData.icon,
+          isDeleted: !!projectData.deletedAt,
+        };
+      }
     }
 
-    // Fetch parent task object if parentTaskId exists
+    // Fetch parent task object if parentTaskId exists (include deleted)
     let parentTask: ParentTaskDto | null = null;
     if (task.parentTaskId) {
       const [parentTaskData] = await this.db
@@ -1083,9 +1202,10 @@ export class TaskService {
           name: tasks.name,
           priority: tasks.priority,
           statusId: tasks.statusId,
+          deletedAt: tasks.deletedAt,
         })
         .from(tasks)
-        .where(and(eq(tasks.id, task.parentTaskId), isNull(tasks.deletedAt)))
+        .where(eq(tasks.id, task.parentTaskId))
         .limit(1);
 
       if (parentTaskData) {
@@ -1118,6 +1238,7 @@ export class TaskService {
           priority: parentTaskData.priority,
           status: parentStatus,
           subTaskCount: parentSubTaskCount?.count || 0,
+          isDeleted: !!parentTaskData.deletedAt,
         };
       }
     }
@@ -1138,7 +1259,7 @@ export class TaskService {
       status = statusData || null;
     }
 
-    // Fetch team if teamId exists
+    // Fetch team if teamId exists (include deleted — show with isDeleted flag)
     let team: TaskTeamDto | null = null;
     if (task.teamId) {
       const [teamData] = await this.db
@@ -1147,11 +1268,20 @@ export class TaskService {
           name: teams.name,
           identifier: teams.identifier,
           icon: teams.icon,
+          deletedAt: teams.deletedAt,
         })
         .from(teams)
-        .where(and(eq(teams.id, task.teamId), isNull(teams.deletedAt)))
+        .where(eq(teams.id, task.teamId))
         .limit(1);
-      team = teamData || null;
+      if (teamData) {
+        team = {
+          id: teamData.id,
+          name: teamData.name,
+          identifier: teamData.identifier,
+          icon: teamData.icon,
+          isDeleted: !!teamData.deletedAt,
+        };
+      }
     }
 
     // Collect all user IDs (assignees + creator) to fetch counts in batch
@@ -1226,7 +1356,7 @@ export class TaskService {
       taskCounts = taskCountsResult;
     }
 
-    // Fetch assignees (all user IDs in the assignees array)
+    // Fetch assignees (include deleted — show with isDeleted flag)
     let assigneesList: TaskUserDto[] = [];
     if (task.assignees && task.assignees.length > 0) {
       const assigneesData = await this.db
@@ -1236,17 +1366,23 @@ export class TaskService {
           email: users.email,
           avatarUrl: users.avatarUrl,
           role: users.role,
+          deletedAt: users.deletedAt,
         })
         .from(users)
-        .where(and(inArray(users.id, task.assignees), isNull(users.deletedAt)));
+        .where(inArray(users.id, task.assignees));
       assigneesList = assigneesData.map((assignee) => ({
-        ...assignee,
+        id: assignee.id,
+        displayName: assignee.displayName,
+        email: assignee.email,
+        avatarUrl: assignee.avatarUrl,
+        role: assignee.role,
         assignedProjectsCount: projectCounts.get(assignee.id) || 0,
         assignedTasksCount: taskCounts.get(assignee.id) || 0,
+        isDeleted: !!assignee.deletedAt,
       }));
     }
 
-    // Fetch creator (createdBy)
+    // Fetch creator (include deleted — gracefully handle)
     const [creatorData] = await this.db
       .select({
         id: users.id,
@@ -1254,20 +1390,24 @@ export class TaskService {
         email: users.email,
         avatarUrl: users.avatarUrl,
         role: users.role,
+        deletedAt: users.deletedAt,
       })
       .from(users)
-      .where(and(eq(users.id, task.createdBy), isNull(users.deletedAt)))
+      .where(eq(users.id, task.createdBy))
       .limit(1);
 
-    if (!creatorData) {
-      throw new NotFoundException('Task creator not found');
-    }
-
-    const creator: TaskUserDto = {
-      ...creatorData,
-      assignedProjectsCount: projectCounts.get(creatorData.id) || 0,
-      assignedTasksCount: taskCounts.get(creatorData.id) || 0,
-    };
+    const creator: TaskUserDto | null = creatorData
+      ? {
+          id: creatorData.id,
+          displayName: creatorData.displayName,
+          email: creatorData.email,
+          avatarUrl: creatorData.avatarUrl,
+          role: creatorData.role,
+          assignedProjectsCount: projectCounts.get(creatorData.id) || 0,
+          assignedTasksCount: taskCounts.get(creatorData.id) || 0,
+          isDeleted: !!creatorData.deletedAt,
+        }
+      : null;
 
     // Fetch active labels with full details
     const activeLabelData = await this.db
@@ -1312,11 +1452,13 @@ export class TaskService {
       status,
       team,
       assignees: assigneesList,
-      createdBy: creator,
+      createdBy: creator!,
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
       activeLabels,
       subTaskCount,
+      isDeleted: !!task.deletedAt,
+      deletedAt: task.deletedAt,
     };
   }
 
@@ -1336,7 +1478,7 @@ export class TaskService {
     const linkedByIds = [...new Set(taskEmailsList.map((te) => te.linkedBy))];
     const messageIds = taskEmailsList.map((te) => te.messageId);
 
-    // Batch fetch users who linked the messages
+    // Batch fetch users who linked the messages (include deleted)
     const linkedByUsersData = await this.db
       .select({
         id: users.id,
@@ -1344,9 +1486,10 @@ export class TaskService {
         email: users.email,
         avatarUrl: users.avatarUrl,
         role: users.role,
+        deletedAt: users.deletedAt,
       })
       .from(users)
-      .where(and(inArray(users.id, linkedByIds), isNull(users.deletedAt)));
+      .where(inArray(users.id, linkedByIds));
 
     // Batch fetch assignment counts for all linkedBy users
     const [projectCounts, taskCounts] = await Promise.all([
@@ -1410,9 +1553,14 @@ export class TaskService {
       linkedByUsersData.map((u) => [
         u.id,
         {
-          ...u,
+          id: u.id,
+          displayName: u.displayName,
+          email: u.email,
+          avatarUrl: u.avatarUrl,
+          role: u.role,
           assignedProjectsCount: projectCounts.get(u.id) || 0,
           assignedTasksCount: taskCounts.get(u.id) || 0,
+          isDeleted: !!u.deletedAt,
         } as TaskUserDto,
       ]),
     );

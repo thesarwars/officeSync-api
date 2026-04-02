@@ -15,7 +15,14 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { TaskService } from './task.service';
-import { CreateTaskDto, UpdateTaskDto, TaskResponseDto, LinkMessageDto, TaskEmailResponseDto } from './dto/task.dto';
+import {
+  CreateTaskDto,
+  UpdateTaskDto,
+  TaskResponseDto,
+  LinkMessageDto,
+  TaskEmailResponseDto,
+  DeleteTaskQueryDto,
+} from './dto/task.dto';
 import { TaskLabelToggleResponseDto } from './dto/label-toggle.dto';
 import { TaskLabelToggleService } from './services/task-label-toggle.service';
 import { GanttService } from '../gantt/gantt.service';
@@ -25,7 +32,8 @@ import {
   UpdateGanttTaskDurationDto,
   UpdateGanttLabelEventDto,
 } from '../gantt/dto/gantt.dto';
-import { CurrentTenant, CurrentUser, type JwtPayload } from '../../common/decorators';
+import { CurrentTenant, CurrentUser, Roles, type JwtPayload } from '../../common/decorators';
+import { RolesGuard } from '../../common/guards/roles.guard';
 import { ContentService } from '../content/content.service';
 import {
   CreateCommentDto,
@@ -118,6 +126,18 @@ export class TaskController {
       'Field to sort paginated results by (name, taskIdentifier, updatedAt, priority, createdAt; default: createdAt)',
   })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'], description: 'Sort order (default: desc)' })
+  @ApiQuery({
+    name: 'deletedOnly',
+    required: false,
+    type: String,
+    description: 'If "true", return only archived tasks (admin-only)',
+  })
+  @ApiQuery({
+    name: 'includeDeleted',
+    required: false,
+    type: String,
+    description: 'If "true", include archived tasks (admin-only)',
+  })
   @ApiResponse({
     status: 200,
     description: 'Tasks retrieved successfully',
@@ -135,6 +155,8 @@ export class TaskController {
     @Query('limit') limit?: number,
     @Query('sortBy') sortBy?: string,
     @Query('sortOrder') sortOrder?: 'asc' | 'desc',
+    @Query('deletedOnly') deletedOnly?: string,
+    @Query('includeDeleted') includeDeleted?: string,
   ): Promise<TaskResponseDto[]> {
     return this.service.findAll(tenantId, projectId, {
       parentOnly: parentOnly === 'true',
@@ -146,6 +168,8 @@ export class TaskController {
       limit,
       sortBy,
       sortOrder,
+      deletedOnly: deletedOnly === 'true',
+      includeDeleted: includeDeleted === 'true',
     });
   }
 
@@ -222,22 +246,47 @@ export class TaskController {
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Delete a task',
-    description: 'Soft delete a task. Cannot delete tasks with sub-tasks.',
+    summary: 'Archive a task',
+    description: 'Soft delete (archive) a task. Use deleteSubTasks=true to also archive sub-tasks.',
   })
   @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiQuery({
+    name: 'deleteSubTasks',
+    required: false,
+    type: String,
+    description: 'If "true", also archive all sub-tasks',
+  })
   @ApiResponse({
     status: 204,
-    description: 'Task deleted successfully',
+    description: 'Task archived successfully',
   })
-  @ApiResponse({ status: 400, description: 'Task has sub-tasks' })
+  @ApiResponse({ status: 400, description: 'Task has sub-tasks (use deleteSubTasks=true)' })
   @ApiResponse({ status: 404, description: 'Task not found' })
   async remove(
     @CurrentTenant() tenantId: string,
     @CurrentUser() user: JwtPayload,
     @Param('id', ParseUUIDPipe) id: string,
+    @Query('deleteSubTasks') deleteSubTasks?: string,
   ): Promise<void> {
-    return this.service.remove(tenantId, id, user.id);
+    return this.service.remove(tenantId, id, user.id, deleteSubTasks === 'true');
+  }
+
+  @Post(':id/restore')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'owner')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Restore archived task',
+    description: 'Restore a previously archived task (requires admin/owner). Parent task and project must be active.',
+  })
+  @ApiParam({ name: 'id', description: 'Task UUID' })
+  @ApiResponse({ status: 200, description: 'Task restored successfully', type: TaskResponseDto })
+  @ApiResponse({ status: 400, description: 'Parent task or project is archived' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Task not found' })
+  @ApiResponse({ status: 409, description: 'Task is already active' })
+  async restore(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<TaskResponseDto> {
+    return this.service.restore(tenantId, id);
   }
 
   // ============================================================
