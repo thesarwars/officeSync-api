@@ -33,6 +33,42 @@ export class GanttService {
 
   constructor(@Inject(DRIZZLE_CLIENT) private readonly db: Database) {}
 
+  /**
+   * Verify that a project exists and belongs to the tenant
+   *
+   * Mirrors ProjectLabelToggleService.verifyProjectBelongsToTenant. The label
+   * event methods below look up toggles by project id alone, so without this
+   * the caller's tenant is never consulted.
+   */
+  private async verifyProjectBelongsToTenant(tenantId: string, projectId: string): Promise<void> {
+    const [project] = await this.db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.tenantId, tenantId), isNull(projects.deletedAt)))
+      .limit(1);
+
+    if (!project) {
+      throw new NotFoundException(`Project with ID ${projectId} not found or does not belong to this tenant`);
+    }
+  }
+
+  /**
+   * Verify that a task exists and belongs to the tenant
+   *
+   * Mirrors TaskLabelToggleService.verifyTaskBelongsToTenant.
+   */
+  private async verifyTaskBelongsToTenant(tenantId: string, taskId: string): Promise<void> {
+    const [task] = await this.db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(eq(tasks.id, taskId), eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt)))
+      .limit(1);
+
+    if (!task) {
+      throw new NotFoundException(`Task with ID ${taskId} not found or does not belong to this tenant`);
+    }
+  }
+
   // ============================================================
   // Gantt Chart Data
   // ============================================================
@@ -263,6 +299,8 @@ export class GanttService {
   ): Promise<void> {
     this.logger.log(`Updating label event ${eventId} for project: ${projectId}`);
 
+    await this.verifyProjectBelongsToTenant(tenantId, projectId);
+
     // Validate that at least one field is provided
     if (!dto.activeFrom && !dto.activeTo) {
       throw new BadRequestException('At least one of activeFrom or activeTo must be provided');
@@ -317,6 +355,8 @@ export class GanttService {
     userId: string,
   ): Promise<void> {
     this.logger.log(`Deleting label event ${eventId} for project: ${projectId}`);
+
+    await this.verifyProjectBelongsToTenant(tenantId, projectId);
 
     // Verify the toggle record exists
     const [existing] = await this.db
@@ -493,6 +533,8 @@ export class GanttService {
   ): Promise<void> {
     this.logger.log(`Updating label event ${eventId} for task: ${taskId}`);
 
+    await this.verifyTaskBelongsToTenant(tenantId, taskId);
+
     // Validate that at least one field is provided
     if (!dto.activeFrom && !dto.activeTo) {
       throw new BadRequestException('At least one of activeFrom or activeTo must be provided');
@@ -546,6 +588,8 @@ export class GanttService {
     userId: string,
   ): Promise<void> {
     this.logger.log(`Deleting label event ${eventId} for task: ${taskId}`);
+
+    await this.verifyTaskBelongsToTenant(tenantId, taskId);
 
     // Verify the toggle record exists
     const [existing] = await this.db

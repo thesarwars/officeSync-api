@@ -462,8 +462,11 @@ export class TaskController {
     description: 'Comments retrieved successfully',
     type: [CommentResponseDto],
   })
-  async getComments(@Param('id', ParseUUIDPipe) id: string): Promise<CommentResponseDto[]> {
-    return this.contentService.getComments('task', id);
+  async getComments(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<CommentResponseDto[]> {
+    return this.contentService.getComments(tenantId, 'task', id);
   }
 
   /**
@@ -548,8 +551,11 @@ export class TaskController {
     description: 'Notes retrieved successfully',
     type: [NoteResponseDto],
   })
-  async getNotes(@Param('id', ParseUUIDPipe) id: string): Promise<NoteResponseDto[]> {
-    return this.contentService.getNotes('task', id);
+  async getNotes(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<NoteResponseDto[]> {
+    return this.contentService.getNotes(tenantId, 'task', id);
   }
 
   /**
@@ -631,8 +637,11 @@ export class TaskController {
     description: 'Files retrieved successfully',
     type: [ContentFileResponseDto],
   })
-  async getFiles(@Param('id', ParseUUIDPipe) id: string): Promise<ContentFileResponseDto[]> {
-    return this.contentService.getFiles('task', id);
+  async getFiles(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ContentFileResponseDto[]> {
+    return this.contentService.getFiles(tenantId, 'task', id);
   }
 
   // ============================================================

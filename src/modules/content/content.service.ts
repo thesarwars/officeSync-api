@@ -31,6 +31,7 @@ import { users } from '../user/schema/user.schema';
 import { projectUpdateTypes } from '../settings/schema/settings.schema';
 import { TimelineLoggerService } from '../project/timeline-logger.service';
 import { projects } from '../project/schema/project.schema';
+import { tasks } from '../task/schema/task.schema';
 
 /**
  * Content Service
@@ -43,6 +44,40 @@ export class ContentService {
     @Inject(forwardRef(() => TimelineLoggerService))
     private readonly timelineLogger: TimelineLoggerService,
   ) {}
+
+  /**
+   * Assert that the project/task a piece of content hangs off belongs to the
+   * caller's tenant.
+   *
+   * Comments and notes carry no tenant_id of their own — the parent entity is
+   * the only tenancy anchor they have, and RLS is not enabled, so this check is
+   * the isolation boundary for every content read.
+   *
+   * Deliberately does NOT filter on deletedAt: an archived project's comments
+   * must keep loading for its own tenant exactly as they did before.
+   */
+  private async verifyParentInTenant(
+    entityType: 'project' | 'task',
+    entityId: string,
+    tenantId: string,
+  ): Promise<void> {
+    const [parent] =
+      entityType === 'project'
+        ? await this.db
+            .select({ id: projects.id })
+            .from(projects)
+            .where(and(eq(projects.id, entityId), eq(projects.tenantId, tenantId)))
+            .limit(1)
+        : await this.db
+            .select({ id: tasks.id })
+            .from(tasks)
+            .where(and(eq(tasks.id, entityId), eq(tasks.tenantId, tenantId)))
+            .limit(1);
+
+    if (!parent) {
+      throw new NotFoundException(entityType === 'project' ? 'Project not found' : 'Task not found');
+    }
+  }
 
   // ============================================================
   // Comments
@@ -93,7 +128,13 @@ export class ContentService {
    * Get all comments for a project or task
    * Optimized: Batch fetches all users (authors + mentions) in a single query
    */
-  async getComments(entityType: 'project' | 'task', entityId: string): Promise<CommentResponseDto[]> {
+  async getComments(
+    tenantId: string,
+    entityType: 'project' | 'task',
+    entityId: string,
+  ): Promise<CommentResponseDto[]> {
+    await this.verifyParentInTenant(entityType, entityId, tenantId);
+
     const result = await this.db
       .select()
       .from(comments)
@@ -239,7 +280,9 @@ export class ContentService {
   /**
    * Get all notes for a project or task
    */
-  async getNotes(entityType: 'project' | 'task', entityId: string): Promise<NoteResponseDto[]> {
+  async getNotes(tenantId: string, entityType: 'project' | 'task', entityId: string): Promise<NoteResponseDto[]> {
+    await this.verifyParentInTenant(entityType, entityId, tenantId);
+
     const result = await this.db
       .select()
       .from(notes)
@@ -353,13 +396,15 @@ export class ContentService {
   /**
    * Get all files for a project or task
    */
-  async getFiles(source: 'project' | 'task', entityId: string): Promise<ContentFileResponseDto[]> {
+  async getFiles(tenantId: string, source: 'project' | 'task', entityId: string): Promise<ContentFileResponseDto[]> {
+    await this.verifyParentInTenant(source, entityId, tenantId);
+
     const condition = source === 'project' ? eq(files.projectId, entityId) : eq(files.taskId, entityId);
 
     const result = await this.db
       .select()
       .from(files)
-      .where(and(condition, isNull(files.deletedAt)))
+      .where(and(condition, eq(files.tenantId, tenantId), isNull(files.deletedAt)))
       .orderBy(desc(files.createdAt));
 
     return Promise.all(result.map((file) => this.transformFileToDto(file)));
@@ -440,7 +485,9 @@ export class ContentService {
   /**
    * Get all updates for a project
    */
-  async getProjectUpdates(projectId: string): Promise<ProjectUpdateResponseDto[]> {
+  async getProjectUpdates(tenantId: string, projectId: string): Promise<ProjectUpdateResponseDto[]> {
+    await this.verifyParentInTenant('project', projectId, tenantId);
+
     const result = await this.db
       .select()
       .from(projectUpdates)

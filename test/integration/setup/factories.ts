@@ -12,9 +12,13 @@ import {
   comments,
   files,
   notes,
+  projectLabels,
+  projectLabelToggles,
   projects,
   projectUpdates,
   projectUpdateTypes,
+  taskLabels,
+  taskLabelToggles,
   tasks,
   tenants,
   users,
@@ -165,6 +169,54 @@ export async function createFile(
       mimeType: 'text/plain',
       ...overrides,
     })
+    .returning();
+  return row;
+}
+
+export async function createProjectLabel(
+  db: Database,
+  tenantId: string,
+  overrides: Partial<Insert<typeof projectLabels>> = {},
+) {
+  const [row] = await db
+    .insert(projectLabels)
+    .values({ tenantId, name: uniq('Label'), color: '#22c55e', ...overrides })
+    .returning();
+  return row;
+}
+
+export async function createTaskLabel(
+  db: Database,
+  tenantId: string,
+  overrides: Partial<Insert<typeof taskLabels>> = {},
+) {
+  const [row] = await db
+    .insert(taskLabels)
+    .values({ tenantId, name: uniq('Label'), color: '#22c55e', ...overrides })
+    .returning();
+  return row;
+}
+
+export async function createProjectLabelToggle(
+  db: Database,
+  args: { projectId: string; labelId: string; activatedBy: string },
+  overrides: Partial<Insert<typeof projectLabelToggles>> = {},
+) {
+  const [row] = await db
+    .insert(projectLabelToggles)
+    .values({ ...args, isActive: true, ...overrides })
+    .returning();
+  return row;
+}
+
+export async function createTaskLabelToggle(
+  db: Database,
+  args: { taskId: string; labelId: string; activatedBy: string },
+  overrides: Partial<Insert<typeof taskLabelToggles>> = {},
+) {
+  const [row] = await db
+    .insert(taskLabelToggles)
+    .values({ ...args, isActive: true, ...overrides })
     .returning();
   return row;
 }
