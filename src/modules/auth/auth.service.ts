@@ -29,7 +29,7 @@ import {
   UserProfileDto,
   MicrosoftUserProfile,
 } from './dto/auth.dto';
-import type { AuthenticationResult } from '@azure/msal-node';
+import type { AuthenticationResult, Configuration } from '@azure/msal-node';
 import { TokenService } from '../token/token.service';
 import { StorageService } from '../file/storage.service';
 
@@ -57,7 +57,7 @@ interface StateData {
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
-  private readonly msalClient: ConfidentialClientApplication;
+  private readonly msalConfig: Configuration;
   private readonly redirectUri: string;
   private readonly scopes = ['openid', 'profile', 'email', 'offline_access', 'User.Read'];
 
@@ -81,13 +81,25 @@ export class AuthService {
         ? 'https://login.microsoftonline.com/common'
         : `https://login.microsoftonline.com/${tenantId}`;
 
-    this.msalClient = new ConfidentialClientApplication({
+    this.msalConfig = {
       auth: {
         clientId: this.configService.get<string>('MS_CLIENT_ID')!,
         authority,
         clientSecret: this.configService.get<string>('MS_CLIENT_SECRET')!,
       },
-    });
+    };
+  }
+
+  /**
+   * Build a fresh MSAL client for a single call.
+   *
+   * The login callback serializes the client's token cache after exchanging the
+   * auth code. On a process-shared client two concurrent logins accumulate both
+   * accounts in that one cache, so each user's row would be written a cache
+   * containing the other's tokens.
+   */
+  private buildMsalClient(): ConfidentialClientApplication {
+    return new ConfidentialClientApplication(this.msalConfig);
   }
 
   /**
@@ -132,7 +144,7 @@ export class AuthService {
 
     try {
       // Generate authorization URL for client redirection
-      const authUrl = await this.msalClient.getAuthCodeUrl(authUrlRequest);
+      const authUrl = await this.buildMsalClient().getAuthCodeUrl(authUrlRequest);
 
       return {
         authUrl,
@@ -186,14 +198,15 @@ export class AuthService {
     };
 
     try {
-      // Exchange authorization code for tokens
-      const tokenResponse: AuthenticationResult = await this.msalClient.acquireTokenByCode(tokenRequest);
+      // Exchange authorization code for tokens on a client owned by this call
+      const client = this.buildMsalClient();
+      const tokenResponse: AuthenticationResult = await client.acquireTokenByCode(tokenRequest);
       if (!tokenResponse) {
         throw new UnauthorizedException('Failed to acquire tokens');
       }
 
       // Get the serialized token cache from MSAL
-      const serializedTokenCache = this.msalClient.getTokenCache().serialize();
+      const serializedTokenCache = client.getTokenCache().serialize();
 
       this.logger.debug('Successfully acquired tokens from Microsoft');
       this.logger.debug(tokenResponse);

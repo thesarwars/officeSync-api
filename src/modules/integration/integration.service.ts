@@ -2,7 +2,7 @@ import { Injectable, Inject, BadRequestException, UnauthorizedException, Logger 
 import { ConfigService } from '@nestjs/config';
 // import { Logger } from 'nestjs-pino';
 import { ConfidentialClientApplication } from '@azure/msal-node';
-import type { AuthenticationResult } from '@azure/msal-node';
+import type { AuthenticationResult, Configuration } from '@azure/msal-node';
 import { Client } from '@microsoft/microsoft-graph-client';
 import { eq, and, isNull } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
@@ -31,7 +31,7 @@ import { CalendarWebhookHandler } from './handlers/calendar-webhook.handler';
 export class IntegrationService {
   private readonly table = 'integrations';
   private readonly logger = new Logger(IntegrationService.name);
-  private readonly msalClient: ConfidentialClientApplication;
+  private readonly msalConfig: Configuration;
   private readonly redirectUri: string;
   private readonly outlookScopes: string[];
 
@@ -50,16 +50,27 @@ export class IntegrationService {
         ? 'https://login.microsoftonline.com/common'
         : `https://login.microsoftonline.com/${tenantId}`;
 
-    this.msalClient = new ConfidentialClientApplication({
+    this.msalConfig = {
       auth: {
         clientId: this.configService.get<string>('MS_CLIENT_ID')!,
         authority,
         clientSecret: this.configService.get<string>('MS_CLIENT_SECRET')!,
       },
-    });
+    };
 
     // Set default scopes for token acquisition for Outlook integration
     this.outlookScopes = this.getRequiredScopes(IntegrationType.MS_OUTLOOK);
+  }
+
+  /**
+   * Build a fresh MSAL client for a single call.
+   *
+   * The integration callback serializes the client's token cache after
+   * exchanging the auth code; a process-shared client would let two concurrent
+   * connect flows persist each other's tokens.
+   */
+  private buildMsalClient(): ConfidentialClientApplication {
+    return new ConfidentialClientApplication(this.msalConfig);
   }
 
   /**
@@ -106,7 +117,7 @@ export class IntegrationService {
       `Initiating Outlook Integration with type ${type}, redirect uri: ${this.redirectUri}, and scopes: ${this.outlookScopes.join(', ')}`,
     );
 
-    const authUrl = await this.msalClient.getAuthCodeUrl({
+    const authUrl = await this.buildMsalClient().getAuthCodeUrl({
       scopes: this.outlookScopes,
       redirectUri: this.redirectUri,
       state,
@@ -184,8 +195,9 @@ export class IntegrationService {
     const { type: integrationType, userId, tenantId } = stateData;
 
     try {
-      // Exchange code for tokens with integration scopes
-      const tokenResponse: AuthenticationResult = await this.msalClient.acquireTokenByCode({
+      // Exchange code for tokens on a client owned by this call
+      const client = this.buildMsalClient();
+      const tokenResponse: AuthenticationResult = await client.acquireTokenByCode({
         code,
         scopes: this.outlookScopes,
         redirectUri: this.redirectUri,
@@ -196,7 +208,7 @@ export class IntegrationService {
       }
 
       // Get the serialized token cache from MSAL
-      const serializedTokenCache = this.msalClient.getTokenCache().serialize();
+      const serializedTokenCache = client.getTokenCache().serialize();
 
       // Log token acquisition
       this.logger.debug(`Acquired '${integrationType}' token for user ${userId}`);

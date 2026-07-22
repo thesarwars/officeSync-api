@@ -5,7 +5,7 @@ import { DRIZZLE_CLIENT, type Database } from '../../core/db';
 import { CryptoUtil } from '../../common/utils/crypto.util';
 import { tokens } from '../../schema';
 import { ConfidentialClientApplication } from '@azure/msal-node';
-import type { AuthenticationResult } from '@azure/msal-node';
+import type { AuthenticationResult, Configuration } from '@azure/msal-node';
 
 /**
  * Enum for token providers
@@ -22,7 +22,7 @@ export enum TokenProviderType {
 export class TokenService {
   private readonly table = tokens;
   private readonly logger = new Logger(TokenService.name);
-  public readonly msalClient: ConfidentialClientApplication;
+  private readonly msalConfig: Configuration;
   private readonly encryptionKey: Buffer;
 
   constructor(
@@ -43,13 +43,26 @@ export class TokenService {
         ? 'https://login.microsoftonline.com/common'
         : `https://login.microsoftonline.com/${tenantId}`;
 
-    this.msalClient = new ConfidentialClientApplication({
+    this.msalConfig = {
       auth: {
         clientId: this.configService.get<string>('MS_CLIENT_ID')!,
         authority,
         clientSecret: this.configService.get<string>('MS_CLIENT_SECRET')!,
       },
-    });
+    };
+  }
+
+  /**
+   * Build a fresh MSAL client for a single call.
+   *
+   * A process-shared client is unsafe here: getAccessTokenForUser deserializes
+   * one user's token cache into the client and serializes it back across await
+   * boundaries, so two concurrent callers would read — and persist — each
+   * other's tokens. The configuration is identical, so the stored cache format
+   * is unchanged.
+   */
+  private buildMsalClient(): ConfidentialClientApplication {
+    return new ConfidentialClientApplication(this.msalConfig);
   }
 
   private encrypt(data: string): string {
@@ -116,14 +129,15 @@ export class TokenService {
       throw new UnauthorizedException(`No ${provider} token cache found for user`);
     }
 
-    // Restore MSAL cache
+    // Restore MSAL cache into a client owned by this call alone
+    const client = this.buildMsalClient();
     const decryptedCache = this.decrypt(row.tokenCacheEnc);
     this.logger.debug(`Restored token cache for user ${userId}`);
     this.logger.debug(decryptedCache);
-    this.msalClient.getTokenCache().deserialize(decryptedCache);
+    client.getTokenCache().deserialize(decryptedCache);
 
     // Resolve account from cache
-    const account = await this.msalClient.getTokenCache().getAccountByHomeId(row.homeAccountId);
+    const account = await client.getTokenCache().getAccountByHomeId(row.homeAccountId);
     if (!account) {
       throw new UnauthorizedException(`Account not found in cache for user`);
     }
@@ -131,7 +145,7 @@ export class TokenService {
     const scopes = row.scopes ?? ['User.Read'];
 
     try {
-      const tokenResponse: AuthenticationResult = await this.msalClient.acquireTokenSilent({
+      const tokenResponse: AuthenticationResult = await client.acquireTokenSilent({
         account,
         scopes,
       });
@@ -141,7 +155,7 @@ export class TokenService {
       }
 
       // Update expiry + cache if MSAL refreshed
-      const updatedCacheEnc = this.encrypt(this.msalClient.getTokenCache().serialize());
+      const updatedCacheEnc = this.encrypt(client.getTokenCache().serialize());
       await this.db
         .update(this.table)
         .set({
