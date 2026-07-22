@@ -33,6 +33,8 @@ export class IntegrationService {
   private readonly logger = new Logger(IntegrationService.name);
   private readonly msalConfig: Configuration;
   private readonly redirectUri: string;
+  /** Signs the OAuth `state` so the callback can trust what it carries. */
+  private readonly stateSecret: string;
   private readonly outlookScopes: string[];
 
   constructor(
@@ -44,6 +46,7 @@ export class IntegrationService {
   ) {
     // Initialize MSAL client for integration
     this.redirectUri = this.configService.get<string>('MS_INTEGRATION_REDIRECT_URI')!;
+    this.stateSecret = this.configService.getOrThrow<string>('TOKEN_ENCRYPTION_SECRET');
     const tenantId = this.configService.get<string>('MS_TENANT_ID') ?? 'common';
     const authority =
       tenantId === 'common'
@@ -111,7 +114,11 @@ export class IntegrationService {
       token: randomToken,
       timestamp: Date.now(),
     };
-    const state = Buffer.from(JSON.stringify(stateData)).toString('base64');
+    // Sign the payload: the callback is public and reads userId/tenantId
+    // straight out of this blob, so an unsigned state lets a caller nominate
+    // whose account the tokens get attached to.
+    const statePayload = Buffer.from(JSON.stringify(stateData)).toString('base64');
+    const state = `${statePayload}.${CryptoUtil.hmac(statePayload, this.stateSecret)}`;
 
     this.logger.debug(
       `Initiating Outlook Integration with type ${type}, redirect uri: ${this.redirectUri}, and scopes: ${this.outlookScopes.join(', ')}`,
@@ -181,8 +188,26 @@ export class IntegrationService {
       // Decode URL encoding (%3d → =, etc.)
       const decodedState = decodeURIComponent(state);
 
-      stateData = JSON.parse(Buffer.from(decodedState, 'base64').toString()) as typeof stateData;
-    } catch {
+      // Split on the last '.': base64 never contains one, so everything before
+      // it is the payload and everything after it the tag.
+      const separator = decodedState.lastIndexOf('.');
+      if (separator === -1) {
+        throw new BadRequestException('Invalid state parameter');
+      }
+
+      const statePayload = decodedState.slice(0, separator);
+      const signature = decodedState.slice(separator + 1);
+
+      // Verify before parsing — nothing in the payload is trustworthy until the
+      // signature checks out.
+      if (!CryptoUtil.verifyHmac(statePayload, signature, this.stateSecret)) {
+        this.logger.warn('Rejected integration callback with an invalid state signature');
+        throw new BadRequestException('Invalid state parameter');
+      }
+
+      stateData = JSON.parse(Buffer.from(statePayload, 'base64').toString()) as typeof stateData;
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
       throw new BadRequestException('Invalid state parameter');
     }
 

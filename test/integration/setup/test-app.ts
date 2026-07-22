@@ -88,6 +88,22 @@ export function body<T>(res: { body: unknown }): ApiEnvelope<T> {
   return res.body as ApiEnvelope<T>;
 }
 
+/**
+ * Shape HttpExceptionFilter returns for failures. Errors do not go through
+ * TransformInterceptor, so they carry no `data` — use this, not `body()`.
+ */
+export interface ApiError {
+  success: false;
+  message: string;
+  error: string;
+  statusCode: number;
+}
+
+/** Typed view of a failed response body. */
+export function errorBody(res: { body: unknown }): ApiError {
+  return res.body as ApiError;
+}
+
 /** Mints a valid access token for `user`, signed like AuthService does. */
 export function accessTokenFor(user: TestUserPayload): string {
   const payload: TestUserPayload = {

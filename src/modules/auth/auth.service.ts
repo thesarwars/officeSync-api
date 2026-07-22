@@ -59,6 +59,8 @@ export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   private readonly msalConfig: Configuration;
   private readonly redirectUri: string;
+  /** Signs the OAuth `state` so the public callback can trust what it carries. */
+  private readonly stateSecret: string;
   private readonly scopes = ['openid', 'profile', 'email', 'offline_access', 'User.Read'];
 
   constructor(
@@ -74,6 +76,7 @@ export class AuthService {
   ) {
     // Initialize MSAL client
     this.redirectUri = this.configService.get<string>('MS_REDIRECT_URI')!;
+    this.stateSecret = this.configService.getOrThrow<string>('TOKEN_ENCRYPTION_SECRET');
 
     const tenantId = this.configService.get<string>('MS_TENANT_ID') ?? 'common';
     const authority =
@@ -135,10 +138,16 @@ export class AuthService {
     };
 
     // Build authorization URL request
+    // Sign the payload. The callback is public and reads the invitation
+    // metadata — tenantId and tenantRole among it — straight out of this blob,
+    // so an unsigned state lets a caller pick which workspace to join, and as
+    // what.
+    const statePayload = Buffer.from(JSON.stringify(stateData)).toString('base64');
+
     const authUrlRequest: AuthorizationUrlRequest = {
       scopes: this.scopes,
       redirectUri: this.redirectUri,
-      state: Buffer.from(JSON.stringify(stateData)).toString('base64'),
+      state: `${statePayload}.${CryptoUtil.hmac(statePayload, this.stateSecret)}`,
       prompt: 'select_account',
     };
 
@@ -179,8 +188,26 @@ export class AuthService {
       // Decode URL encoding (%3d → =, etc.)
       const decodedState = decodeURIComponent(state);
 
-      stateData = JSON.parse(Buffer.from(decodedState, 'base64').toString()) as StateData;
-    } catch {
+      // Split on the last '.': base64 never contains one, so everything before
+      // it is the payload and everything after it the tag.
+      const separator = decodedState.lastIndexOf('.');
+      if (separator === -1) {
+        throw new BadRequestException('Invalid state parameter');
+      }
+
+      const statePayload = decodedState.slice(0, separator);
+      const signature = decodedState.slice(separator + 1);
+
+      // Verify before parsing — nothing in the payload is trustworthy until the
+      // signature checks out.
+      if (!CryptoUtil.verifyHmac(statePayload, signature, this.stateSecret)) {
+        this.logger.warn('Rejected auth callback with an invalid state signature');
+        throw new BadRequestException('Invalid state parameter');
+      }
+
+      stateData = JSON.parse(Buffer.from(statePayload, 'base64').toString()) as StateData;
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
       throw new BadRequestException('Invalid state parameter');
     }
 
