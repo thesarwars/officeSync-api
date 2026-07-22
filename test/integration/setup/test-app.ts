@@ -40,7 +40,12 @@ export async function createTestApp(): Promise<TestContext> {
 
   const app = moduleRef.createNestApplication({ logger: false });
   app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidUnknownValues: false }));
-  await app.init();
+
+  // Bind an ephemeral port rather than just init(): supertest calls listen(0)
+  // on the server itself when it is not already listening, and concurrent
+  // requests racing that call surface as ECONNRESET. Tests that fire requests
+  // in parallel depend on the server being up before the first one lands.
+  await app.listen(0);
 
   const db = app.get<Database>(DRIZZLE_CLIENT);
 

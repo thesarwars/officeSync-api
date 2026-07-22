@@ -15,7 +15,7 @@ pnpm test:int -- content-tenant-scoping        # single file, by path fragment
 |---|---|
 | `setup/env.ts` | Loads `backend/.env`, then forces `DB_NAME=officesync_test`. Import it first — `ConfigModule` never overwrites a key already in `process.env`, so these overrides win. |
 | `global-setup.ts` | Once per run: drops and recreates `officesync_test`, applies all migrations in `drizzle/` (triggers included). |
-| `setup/test-app.ts` | `createTestApp()` boots `AppModule` with main.ts's global pipes. `truncateAll()`, `bearer()`. |
+| `setup/test-app.ts` | `createTestApp()` boots `AppModule` with main.ts's global pipes and binds an ephemeral port. `truncateAll()`, `bearer()`, `body()`. |
 | `setup/factories.ts` | Direct row inserts, so a fixture never depends on the code path under test. |
 
 ## Writing a spec
@@ -52,3 +52,9 @@ Responses are wrapped by `TransformInterceptor` — assert on `res.body.data`, n
   `app.close()`; without it jest hangs after a green run.
 - `modulePaths: ["<rootDir>"]` — `tsconfig` sets `baseUrl: "."`, and some source files import as
   `src/modules/...`.
+- `createTestApp()` calls `app.listen(0)`, not just `app.init()`. supertest calls `listen(0)` on the
+  server itself when it isn't already listening, and parallel requests racing that call fail with
+  `ECONNRESET` — which any concurrency test would hit.
+
+`msal-oauth-initiate.int-spec.ts` additionally needs outbound network and real `MS_*` values in
+`.env`: it drives the actual `@azure/msal-node` client.
