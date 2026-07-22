@@ -8,8 +8,9 @@ import {
   Logger,
 } from '@nestjs/common';
 import { eq, and, isNull, isNotNull, or, inArray, desc, asc, sql, ilike } from 'drizzle-orm';
+import { createHash } from 'crypto';
 import { DRIZZLE_CLIENT } from '../../core/db';
-import type { Database } from '../../core/db';
+import type { Database, DbExecutor, DbTransaction } from '../../core/db';
 import { tasks, taskEmails, taskSequences, Task, TaskEmail } from './schema/task.schema';
 import { taskStatuses } from '../settings/schema/settings.schema';
 import { ProjectService } from '../project/project.service';
@@ -41,6 +42,24 @@ import { projects } from '../project/schema/project.schema';
 import { taskLabels } from '../settings/schema/settings.schema';
 import { taskLabelToggles } from '../settings/schema/toggles.schema';
 import { TimelineLoggerService } from '../project/timeline-logger.service';
+
+/**
+ * Advisory-lock namespace for task-sequence allocation, so these locks cannot
+ * collide with an advisory lock taken anywhere else.
+ */
+const SEQUENCE_LOCK_NAMESPACE = 0x05f3;
+
+/**
+ * Stable 32-bit key identifying one sequence (a project's, or the global
+ * TASK-{n} one). Hashed in JS rather than with Postgres' hashtext(), which is
+ * undocumented.
+ */
+function sequenceLockKey(projectId: string | null): number {
+  return createHash('sha1')
+    .update(projectId ?? 'global-task-sequence')
+    .digest()
+    .readInt32BE(0);
+}
 
 interface QueryParams {
   parentOnly?: boolean;
@@ -87,27 +106,22 @@ export class TaskService {
    * - If linked to a project: {PROJECT_IDENTIFIER}-{SEQUENCE_NUMBER} (e.g., "ENG-123")
    * - If not linked to project: "TASK-{INCREMENTAL_NUMBER}" (e.g., "TASK-456")
    */
-  async create(tenantId: string, userId: string, createDto: CreateTaskDto): Promise<TaskResponseDto> {
+  async create(
+    tenantId: string,
+    userId: string,
+    createDto: CreateTaskDto,
+    tx?: DbTransaction,
+  ): Promise<TaskResponseDto> {
     this.logger.log(`Creating task for tenant: ${tenantId}`);
 
     // Validate assignees are not archived
     await this.validateAssigneesNotArchived(createDto.assignees);
 
-    // Generate task identifier
-    let taskIdentifier: string;
-
-    if (createDto.projectId) {
-      // Verify project exists and belongs to tenant
-      const project = await this.projectService.findOne(tenantId, createDto.projectId);
-
-      // Get next task number from task sequences
-      const taskNumber = await this.getNextTaskNumber(createDto.projectId);
-      taskIdentifier = `${project.identifier}-${taskNumber}`;
-    } else {
-      // Generate standalone task identifier using global sequence
-      const taskNumber = await this.getNextTaskNumber(null);
-      taskIdentifier = `TASK-${taskNumber}`;
-    }
+    // Resolve the project up front — a read, and it must not hold the sequence
+    // lock open while it runs.
+    const project = createDto.projectId
+      ? await this.projectService.findOne(tenantId, createDto.projectId)
+      : null;
 
     // If parent task is specified, verify it exists
     if (createDto.parentTaskId) {
@@ -124,31 +138,48 @@ export class TaskService {
     // Set default priority if not provided
     const priority = createDto.priority || TaskPriority.MEDIUM;
 
-    // Create task
-    const [task] = await this.db
-      .insert(tasks)
-      .values({
-        tenantId,
-        taskIdentifier,
-        projectId: createDto.projectId,
-        name: createDto.name,
-        statusId,
-        teamId: createDto.teamId,
-        assignees: createDto.assignees || [],
-        priority,
-        startDate: createDto.startDate,
-        endDate: createDto.endDate,
-        budget: createDto.budget,
-        shortSummary: createDto.shortSummary,
-        description: createDto.description,
-        parentTaskId: createDto.parentTaskId,
-        createdBy: userId,
-      })
-      .returning();
+    /**
+     * Allocate the identifier and insert the task together, so a failed insert
+     * cannot leave the sequence advanced past a task that does not exist.
+     * Everything after this — files, labels, timeline, notifications — stays
+     * outside: those are follow-on effects whose failure has never rolled the
+     * task back, and some of them leave the database entirely.
+     */
+    const allocateAndInsert = async (t: DbTransaction) => {
+      const taskNumber = await this.getNextTaskNumber(createDto.projectId ?? null, t);
+      const identifier = project ? `${project.identifier}-${taskNumber}` : `TASK-${taskNumber}`;
+
+      const [created] = await t
+        .insert(tasks)
+        .values({
+          tenantId,
+          taskIdentifier: identifier,
+          projectId: createDto.projectId,
+          name: createDto.name,
+          statusId,
+          teamId: createDto.teamId,
+          assignees: createDto.assignees || [],
+          priority,
+          startDate: createDto.startDate,
+          endDate: createDto.endDate,
+          budget: createDto.budget,
+          shortSummary: createDto.shortSummary,
+          description: createDto.description,
+          parentTaskId: createDto.parentTaskId,
+          createdBy: userId,
+        })
+        .returning();
+
+      return created;
+    };
+
+    const task = tx ? await allocateAndInsert(tx) : await this.db.transaction(allocateAndInsert);
 
     if (!task) {
       throw new BadRequestException('Failed to create task');
     }
+
+    const taskIdentifier = task.taskIdentifier;
 
     // Link email message if provided
     if (createDto.messageId) {
@@ -212,43 +243,56 @@ export class TaskService {
    * Get next task number from task_sequences
    * @param projectId - Project ID for project-specific sequence, null for global TASK-{n} sequence
    */
-  private async getNextTaskNumber(projectId: string | null): Promise<number> {
-    // Find or create sequence
-    const [sequence] = await this.db
-      .select()
-      .from(taskSequences)
-      .where(
-        projectId
-          ? and(eq(taskSequences.projectId, projectId), isNull(taskSequences.deletedAt))
-          : and(isNull(taskSequences.projectId), isNull(taskSequences.deletedAt)),
-      )
-      .limit(1);
+  private async getNextTaskNumber(projectId: string | null, tx?: DbTransaction): Promise<number> {
+    const allocate = async (t: DbExecutor): Promise<number> => {
+      // Serialize allocation for this sequence before touching it. FOR UPDATE
+      // alone is not enough: the first task for a project has no row to lock,
+      // so concurrent callers would each insert a sequence and each return 1.
+      // task_sequences.project_id carries no unique constraint to fall back on,
+      // and an advisory lock needs no schema change. It is released when the
+      // transaction ends, however it ends.
+      await t.execute(
+        sql`SELECT pg_advisory_xact_lock(${SEQUENCE_LOCK_NAMESPACE}, ${sequenceLockKey(projectId)})`,
+      );
 
-    if (sequence) {
-      // Increment existing sequence
-      const nextNumber = sequence.nextTaskNumber;
+      const [sequence] = await t
+        .select()
+        .from(taskSequences)
+        .where(
+          projectId
+            ? and(eq(taskSequences.projectId, projectId), isNull(taskSequences.deletedAt))
+            : and(isNull(taskSequences.projectId), isNull(taskSequences.deletedAt)),
+        )
+        .for('update')
+        .limit(1);
 
-      await this.db
-        .update(taskSequences)
-        .set({
-          nextTaskNumber: nextNumber + 1,
-          updatedAt: new Date(),
-        })
-        .where(eq(taskSequences.id, sequence.id));
+      if (sequence) {
+        // Increment existing sequence
+        const nextNumber = sequence.nextTaskNumber;
 
-      return nextNumber;
-    } else {
+        await t
+          .update(taskSequences)
+          .set({
+            nextTaskNumber: nextNumber + 1,
+            updatedAt: new Date(),
+          })
+          .where(eq(taskSequences.id, sequence.id));
+
+        return nextNumber;
+      }
+
       // Create new sequence
-      const [newSequence] = await this.db
-        .insert(taskSequences)
-        .values({
-          projectId,
-          nextTaskNumber: 2, // Next one will be 2
-        })
-        .returning();
+      await t.insert(taskSequences).values({
+        projectId,
+        nextTaskNumber: 2, // Next one will be 2
+      });
 
       return 1; // First task number
-    }
+    };
+
+    // Reuse the caller's transaction when composing; otherwise open our own so
+    // the lock and the increment commit together.
+    return tx ? allocate(tx) : this.db.transaction(allocate);
   }
 
   /**

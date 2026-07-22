@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { eq, and, isNull, isNotNull, inArray, desc, asc, sql, or, ilike } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
-import type { Database } from '../../core/db';
+import type { Database, DbTransaction } from '../../core/db';
 import { projects, projectEmails, Project, ProjectEmail } from './schema/project.schema';
 import { projectStatuses, projectUpdateTypes, projectLabels } from '../settings/schema/settings.schema';
 import { projectLabelToggles } from '../settings/schema/toggles.schema';
@@ -75,7 +75,12 @@ export class ProjectService {
    * - Sets default priority to MEDIUM if not provided
    * - Links email conversation if conversationId provided
    */
-  async create(tenantId: string, userId: string, createDto: CreateProjectDto): Promise<ProjectResponseDto> {
+  async create(
+    tenantId: string,
+    userId: string,
+    createDto: CreateProjectDto,
+    tx?: DbTransaction,
+  ): Promise<ProjectResponseDto> {
     this.logger.log(`Creating project for tenant: ${tenantId}`);
 
     // Validate assignees and lead are not archived
@@ -96,37 +101,50 @@ export class ProjectService {
     // Set default priority if not provided
     const priority = createDto.priority || ProjectPriority.MEDIUM;
 
-    // Create project
-    const [project] = await this.db
-      .insert(projects)
-      .values({
-        tenantId,
-        identifier,
-        name: createDto.name,
-        teamId: createDto.teamId,
-        statusId,
-        icon: createDto.icon,
-        shortSummary: createDto.shortSummary,
-        leadId: createDto.leadId,
-        assignees: createDto.assignees || [],
-        priority,
-        budget: createDto.budget,
-        description: createDto.description,
-        startDate: createDto.startDate,
-        endDate: createDto.endDate,
-        createdBy: userId,
-      })
-      .returning();
+    /**
+     * The project row and its task sequence are one unit: a project without a
+     * sequence row would leave task numbering to be improvised on first use.
+     * The links, labels and notifications that follow stay outside — their
+     * failure has never rolled the project back.
+     */
+    const insertProjectWithSequence = async (t: DbTransaction) => {
+      const [created] = await t
+        .insert(projects)
+        .values({
+          tenantId,
+          identifier,
+          name: createDto.name,
+          teamId: createDto.teamId,
+          statusId,
+          icon: createDto.icon,
+          shortSummary: createDto.shortSummary,
+          leadId: createDto.leadId,
+          assignees: createDto.assignees || [],
+          priority,
+          budget: createDto.budget,
+          description: createDto.description,
+          startDate: createDto.startDate,
+          endDate: createDto.endDate,
+          createdBy: userId,
+        })
+        .returning();
 
-    if (!project) {
-      throw new BadRequestException('Failed to create project');
-    }
+      if (!created) {
+        throw new BadRequestException('Failed to create project');
+      }
 
-    // Initialize task sequence for this project
-    await this.db.insert(taskSequences).values({
-      projectId: project.id,
-      nextTaskNumber: 1,
-    });
+      // Initialize task sequence for this project
+      await t.insert(taskSequences).values({
+        projectId: created.id,
+        nextTaskNumber: 1,
+      });
+
+      return created;
+    };
+
+    const project = tx
+      ? await insertProjectWithSequence(tx)
+      : await this.db.transaction(insertProjectWithSequence);
 
     // Link email conversation if provided
     if (createDto.conversationId) {

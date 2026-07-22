@@ -477,7 +477,7 @@ export class AuthService {
     const tenantRole = (metadata.tenantRole as UserRole) || UserRole.MEMBER;
     const teamRole = metadata.teamRole as TeamMemberRole | undefined;
 
-    let isNewUser = false;
+    const isNewUser = !user;
 
     if (user) {
       // Ensure user is not already bound to another tenant
@@ -489,58 +489,76 @@ export class AuthService {
       if (user.tenantId && user.tenantId === metadata.tenantId) {
         throw new BadRequestException('You are already a member of this organization');
       }
+    }
 
-      // Assign tenant and role if missing
-      if (!user.tenantId) {
-        const [updatedUser] = await this.db
-          .update(users)
-          .set({
-            tenantId: metadata.tenantId,
-            role: tenantRole,
-            updatedAt: new Date(),
-          })
-          .where(eq(users.id, user.id))
-          .returning();
-
-        user = updatedUser;
-      }
-    } else {
-      // Detect timezone from Microsoft mailbox settings
+    // Detect timezone from Microsoft mailbox settings. This Graph round-trip
+    // happens before the transaction opens — a network call must never hold one.
+    let timezone: string | undefined;
+    if (isNewUser) {
       const inviteGraphClient = Client.init({
         authProvider: (done) => {
           done(null, tokenResponse.accessToken);
         },
       });
-      const timezone = await this.fetchMailboxTimezone(inviteGraphClient);
-
-      // Create new user bound to tenant and role
-      user = await this.userService.createFromMsProfile(msProfile, metadata.tenantId || null, tenantRole, timezone);
-      isNewUser = true;
-      this.logger.log(`New user created via invitation: ${user.id} (${email}), timezone: ${timezone || 'UTC'}`);
+      timezone = await this.fetchMailboxTimezone(inviteGraphClient);
     }
 
-    // Add user to team if specified
-    if (metadata.teamId && teamRole) {
-      try {
-        await this.teamService.addMember(metadata.teamId, metadata.tenantId || '', user.id, teamRole);
-        this.logger.log(`Added user ${user.id} to team ${metadata.teamId} with role ${teamRole}`);
-      } catch (error) {
-        if (!(error instanceof ConflictException)) {
-          throw error;
+    /**
+     * Joining the tenant, joining the team, and consuming the invite are one
+     * unit of work. Previously each ran on its own connection and a failure
+     * partway left the user half-joined — or, because markAsAccepted's error
+     * was swallowed, burned the invite while the membership succeeded.
+     */
+    user = await this.db.transaction(async (tx) => {
+      let member = user;
+
+      if (member) {
+        // Assign tenant and role if missing
+        if (!member.tenantId) {
+          const [updatedUser] = await tx
+            .update(users)
+            .set({
+              tenantId: metadata.tenantId,
+              role: tenantRole,
+              updatedAt: new Date(),
+            })
+            .where(eq(users.id, member.id))
+            .returning();
+
+          member = updatedUser;
         }
-        this.logger.log(`User ${user.id} is already a member of team ${metadata.teamId}`);
+      } else {
+        // Create new user bound to tenant and role
+        member = await this.userService.createFromMsProfile(
+          msProfile,
+          metadata.tenantId || null,
+          tenantRole,
+          timezone,
+          tx,
+        );
+        this.logger.log(`New user created via invitation: ${member.id} (${email}), timezone: ${timezone || 'UTC'}`);
       }
-    }
 
-    // Mark invitation as accepted
-    if (metadata.inviteToken) {
-      try {
-        await this.inviteService.markAsAccepted(metadata.inviteToken);
-      } catch (error) {
-        this.logger.error(`Failed to mark invitation as accepted: ${(error as Error).message}`);
-        // Continue even if marking fails
+      // Add user to team if specified
+      if (metadata.teamId && teamRole) {
+        try {
+          await this.teamService.addMember(metadata.teamId, metadata.tenantId || '', member.id, teamRole, tx);
+          this.logger.log(`Added user ${member.id} to team ${metadata.teamId} with role ${teamRole}`);
+        } catch (error) {
+          if (!(error instanceof ConflictException)) {
+            throw error;
+          }
+          this.logger.log(`User ${member.id} is already a member of team ${metadata.teamId}`);
+        }
       }
-    }
+
+      // Mark invitation as accepted
+      if (metadata.inviteToken) {
+        await this.inviteService.markAsAccepted(metadata.inviteToken, tx);
+      }
+
+      return member;
+    });
 
     // Persist Microsoft tokens
     if (tokenResponse.account) {

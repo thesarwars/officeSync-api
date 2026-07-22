@@ -1,7 +1,7 @@
 import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
 import { eq, and, isNull, inArray } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
-import type { Database } from '../../core/db';
+import type { Database, DbExecutor, DbTransaction } from '../../core/db';
 import { Logger } from 'nestjs-pino';
 import { invites, Invite } from './schema/invite.schema';
 import { users } from '../../schema';
@@ -244,7 +244,8 @@ export class InviteService {
   /**
    * Mark invitation as accepted
    */
-  async markAsAccepted(token: string): Promise<void> {
+  async markAsAccepted(token: string, tx?: DbTransaction): Promise<void> {
+    const executor: DbExecutor = tx ?? this.db;
     const invite = await this.findByToken(token);
 
     if (!invite) {
@@ -257,14 +258,14 @@ export class InviteService {
 
     if (new Date() > invite.expiresAt) {
       // Mark as expired
-      await this.db
+      await executor
         .update(invites)
         .set({ status: InviteStatus.EXPIRED, updatedAt: new Date() })
         .where(eq(invites.id, invite.id));
       throw new BadRequestException('Invitation has expired');
     }
 
-    await this.db
+    await executor
       .update(invites)
       .set({ status: InviteStatus.ACCEPTED, updatedAt: new Date() })
       .where(eq(invites.id, invite.id));

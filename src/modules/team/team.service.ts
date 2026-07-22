@@ -1,7 +1,7 @@
 import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
 import { eq, and, isNull, isNotNull, inArray, or, sql } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
-import type { Database } from '../../core/db';
+import type { Database, DbExecutor, DbTransaction } from '../../core/db';
 import { Logger } from 'nestjs-pino';
 import { teams, teamMembers, Team, TeamMember } from './schema/team.schema';
 import {
@@ -307,12 +307,15 @@ export class TeamService {
     tenantId: string,
     userId: string,
     role: TeamMemberRole = TeamMemberRole.MEMBER,
+    tx?: DbTransaction,
   ): Promise<TeamMemberResponseDto> {
+    const executor: DbExecutor = tx ?? this.db;
+
     // Verify team exists
     await this.findByIdOrFail(teamId, tenantId);
 
     // Check if user is already a member
-    const existing = await this.db
+    const existing = await executor
       .select()
       .from(teamMembers)
       .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId), isNull(teamMembers.deletedAt)))
@@ -322,7 +325,7 @@ export class TeamService {
       throw new ConflictException('User is already a member of this team');
     }
 
-    const [member] = await this.db
+    const [member] = await executor
       .insert(teamMembers)
       .values({
         teamId,

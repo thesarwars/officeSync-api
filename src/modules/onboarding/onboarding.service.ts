@@ -154,16 +154,18 @@ export class OnboardingService {
     // Validate tenant not already onboarded
     await this.validateNotOnboarded(tenantId);
 
-    // Use transaction to ensure atomicity
-    return this.db.transaction(async () => {
+    // One transaction across all three writes: the tx handle must be passed to
+    // each delegate, or they run on their own pooled connections and nothing
+    // actually rolls back.
+    return this.db.transaction(async (tx) => {
       // 1. Mark tenant as onboarded
-      await this.tenantService.markAsOnboarded(tenantId);
+      await this.tenantService.markAsOnboarded(tenantId, undefined, tx);
 
       // 2. Create trial subscription
-      const subscription = await this.billingService.createTrialSubscription(tenantId);
+      const subscription = await this.billingService.createTrialSubscription(tenantId, tx);
 
       // 3. Create default tenant preferences
-      await this.tenantService.createDefaultPreferences(tenantId);
+      await this.tenantService.createDefaultPreferences(tenantId, tx);
 
       this.logger.log(`Onboarding completed for tenant: ${tenantId}`);
 

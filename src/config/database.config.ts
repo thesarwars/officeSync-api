@@ -7,6 +7,21 @@ import { Logger } from 'nestjs-pino';
 export type Database = NodePgDatabase<typeof schema>;
 
 /**
+ * A transaction handle, exactly as drizzle passes it to `db.transaction(cb)`.
+ * Derived from Database so it stays correct if the client type changes.
+ */
+export type DbTransaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+
+/**
+ * Whatever a query should run against: the pooled client, or an open
+ * transaction when the caller is composing several writes.
+ *
+ * Service methods that may participate in a caller's transaction take an
+ * optional `tx` and resolve it with `tx ?? this.db`.
+ */
+export type DbExecutor = Database | DbTransaction;
+
+/**
  * Creates a Drizzle client with PostgreSQL connection pool
  * Includes connection pooling, SSL support, and error handling
  */
