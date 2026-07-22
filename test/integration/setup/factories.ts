@@ -1,0 +1,194 @@
+/**
+ * Row factories for integration tests.
+ *
+ * These insert directly with drizzle rather than going through the services, so
+ * a test can set up a fixture without depending on the code path it is about to
+ * exercise. Every factory returns the inserted row.
+ */
+import { randomUUID } from 'crypto';
+
+import type { Database } from '../../../src/core/db';
+import {
+  comments,
+  files,
+  notes,
+  projects,
+  projectUpdates,
+  projectUpdateTypes,
+  tasks,
+  tenants,
+  users,
+} from '../../../src/schema';
+import type { TestUserPayload } from './test-app';
+
+/** Monotonic suffix so unique columns (email, ms_user_id) never collide. */
+let seq = 0;
+const uniq = (prefix: string): string => `${prefix}-${++seq}-${randomUUID().slice(0, 8)}`;
+
+type Insert<T extends { $inferInsert: unknown }> = T['$inferInsert'];
+
+export async function createTenant(db: Database, overrides: Partial<Insert<typeof tenants>> = {}) {
+  const [row] = await db
+    .insert(tenants)
+    .values({ name: uniq('Tenant'), status: 'active', onboarded: true, ...overrides })
+    .returning();
+  return row;
+}
+
+export async function createUser(db: Database, tenantId: string | null, overrides: Partial<Insert<typeof users>> = {}) {
+  const [row] = await db
+    .insert(users)
+    .values({
+      tenantId,
+      msUserId: uniq('ms'),
+      email: `${uniq('user')}@example.test`,
+      displayName: 'Test User',
+      role: 'owner',
+      ...overrides,
+    })
+    .returning();
+  return row;
+}
+
+/** A tenant plus a user in it — the usual starting point for a tenancy test. */
+export async function createTenantWithUser(db: Database, overrides: Partial<Insert<typeof users>> = {}) {
+  const tenant = await createTenant(db);
+  const user = await createUser(db, tenant.id, overrides);
+  return { tenant, user, auth: toPayload(user) };
+}
+
+/** Narrows a users row to the JWT payload shape accessTokenFor expects. */
+export function toPayload(user: {
+  id: string;
+  tenantId: string | null;
+  email: string;
+  displayName: string;
+  role: string;
+  msUserId: string;
+}): TestUserPayload {
+  return {
+    id: user.id,
+    tenantId: user.tenantId,
+    email: user.email,
+    displayName: user.displayName,
+    role: user.role,
+    msUserId: user.msUserId,
+  };
+}
+
+export async function createProject(
+  db: Database,
+  args: { tenantId: string; createdBy: string },
+  overrides: Partial<Insert<typeof projects>> = {},
+) {
+  const [row] = await db
+    .insert(projects)
+    .values({
+      tenantId: args.tenantId,
+      createdBy: args.createdBy,
+      name: uniq('Project'),
+      identifier: uniq('P').toUpperCase().slice(0, 12),
+      ...overrides,
+    })
+    .returning();
+  return row;
+}
+
+export async function createTask(
+  db: Database,
+  args: { tenantId: string; createdBy: string; projectId?: string | null },
+  overrides: Partial<Insert<typeof tasks>> = {},
+) {
+  const [row] = await db
+    .insert(tasks)
+    .values({
+      tenantId: args.tenantId,
+      createdBy: args.createdBy,
+      projectId: args.projectId ?? null,
+      name: uniq('Task'),
+      taskIdentifier: uniq('T').toUpperCase(),
+      ...overrides,
+    })
+    .returning();
+  return row;
+}
+
+export async function createComment(
+  db: Database,
+  args: { entityType: 'project' | 'task'; entityId: string; authorId: string },
+  overrides: Partial<Insert<typeof comments>> = {},
+) {
+  const [row] = await db
+    .insert(comments)
+    .values({ ...args, body: uniq('comment body'), ...overrides })
+    .returning();
+  return row;
+}
+
+export async function createNote(
+  db: Database,
+  args: { entityType: 'project' | 'task'; entityId: string; authorId: string },
+  overrides: Partial<Insert<typeof notes>> = {},
+) {
+  const [row] = await db
+    .insert(notes)
+    .values({ ...args, body: uniq('note body'), ...overrides })
+    .returning();
+  return row;
+}
+
+export async function createFile(
+  db: Database,
+  args: {
+    tenantId: string;
+    uploaderId: string;
+    projectId?: string | null;
+    taskId?: string | null;
+    source: 'project' | 'task' | 'chat' | 'project_update' | 'other';
+  },
+  overrides: Partial<Insert<typeof files>> = {},
+) {
+  const key = uniq('uploads/file');
+  const [row] = await db
+    .insert(files)
+    .values({
+      tenantId: args.tenantId,
+      uploaderId: args.uploaderId,
+      projectId: args.projectId ?? null,
+      taskId: args.taskId ?? null,
+      source: args.source,
+      originalName: 'file.txt',
+      url: `http://localhost:4000/${key}`,
+      key,
+      bucket: 'test',
+      sizeBytes: 12,
+      mimeType: 'text/plain',
+      ...overrides,
+    })
+    .returning();
+  return row;
+}
+
+export async function createProjectUpdateType(
+  db: Database,
+  tenantId: string,
+  overrides: Partial<Insert<typeof projectUpdateTypes>> = {},
+) {
+  const [row] = await db
+    .insert(projectUpdateTypes)
+    .values({ tenantId, name: uniq('Status'), color: '#4f46e5', ...overrides })
+    .returning();
+  return row;
+}
+
+export async function createProjectUpdate(
+  db: Database,
+  args: { projectId: string; updateTypeId: string; authorId: string },
+  overrides: Partial<Insert<typeof projectUpdates>> = {},
+) {
+  const [row] = await db
+    .insert(projectUpdates)
+    .values({ ...args, body: uniq('update body'), ...overrides })
+    .returning();
+  return row;
+}
