@@ -38,6 +38,7 @@ import { ProjectLabelToggleService } from './services/project-label-toggle.servi
 import { NotificationService } from '../notification/notification.service';
 import { NotificationType } from '../notification/enums/notification-type.enum';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
+import { LIST_SAFETY_CEILING } from '../../common/constants/list-limits';
 
 interface QueryParams {
   search?: string;
@@ -304,7 +305,7 @@ export class ProjectService {
       return await Promise.all(allProjects.map((row) => this.transformToResponseDto(row.project)));
     }
 
-    // Otherwise, return all projects (no pagination)
+    // Otherwise, return all projects (no pagination), up to the safety ceiling
     const allProjects = await this.db
       .select({
         project: projects,
@@ -316,7 +317,15 @@ export class ProjectService {
       .leftJoin(projectStatuses, and(eq(projects.statusId, projectStatuses.id), isNull(projectStatuses.deletedAt)))
       .leftJoin(teams, and(eq(projects.teamId, teams.id), isNull(teams.deletedAt)))
       .leftJoin(users, and(eq(projects.leadId, users.id), isNull(users.deletedAt)))
-      .where(whereConditions);
+      .where(whereConditions)
+      .limit(LIST_SAFETY_CEILING);
+
+    if (allProjects.length === LIST_SAFETY_CEILING) {
+      this.logger.warn(
+        `Project list hit the ${LIST_SAFETY_CEILING}-row safety ceiling for tenant ${tenantId}; ` +
+          `the response is truncated. Raise LIST_SAFETY_CEILING or paginate this caller.`,
+      );
+    }
 
     // Transform to response DTOs with related objects
     return Promise.all(allProjects.map((row) => this.transformToResponseDto(row.project)));

@@ -42,6 +42,7 @@ import { projects } from '../project/schema/project.schema';
 import { taskLabels } from '../settings/schema/settings.schema';
 import { taskLabelToggles } from '../settings/schema/toggles.schema';
 import { TimelineLoggerService } from '../project/timeline-logger.service';
+import { LIST_SAFETY_CEILING } from '../../common/constants/list-limits';
 
 /**
  * Advisory-lock namespace for task-sequence allocation, so these locks cannot
@@ -406,8 +407,15 @@ export class TaskService {
       return await Promise.all(allTasks.map((task) => this.transformToResponseDto(task)));
     }
 
-    // Otherwise, return all tasks (no pagination)
-    const allTasks = await this.db.select().from(tasks).where(whereConditions);
+    // Otherwise, return all tasks (no pagination), up to the safety ceiling
+    const allTasks = await this.db.select().from(tasks).where(whereConditions).limit(LIST_SAFETY_CEILING);
+
+    if (allTasks.length === LIST_SAFETY_CEILING) {
+      this.logger.warn(
+        `Task list hit the ${LIST_SAFETY_CEILING}-row safety ceiling for tenant ${tenantId}; ` +
+          `the response is truncated. Raise LIST_SAFETY_CEILING or paginate this caller.`,
+      );
+    }
 
     // Transform to response DTOs with related objects
     return Promise.all(allTasks.map((task) => this.transformToResponseDto(task)));
