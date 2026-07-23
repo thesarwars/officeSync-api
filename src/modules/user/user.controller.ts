@@ -14,13 +14,8 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { UserService } from './user.service';
-import {
-  UpdateUserDto,
-  UpdateUserPreferencesDto,
-  UserResponseDto,
-  UserPreferencesResponseDto,
-  MemberListQueryDto,
-} from './dto/user.dto';
+import { WorkspaceMemberService } from '../workspace/workspace-member.service';
+import { UpdateUserDto, UpdateUserPreferencesDto, UserResponseDto, UserPreferencesResponseDto } from './dto/user.dto';
 import { CurrentTenant, CurrentUser } from '../../common/decorators';
 import type { JwtPayload } from '../../common/decorators';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -35,7 +30,20 @@ import { Roles } from '../../common/decorators';
 @ApiBearerAuth()
 @Controller('members')
 export class UserController {
-  constructor(private readonly service: UserService) {}
+  constructor(
+    private readonly service: UserService,
+    private readonly workspaceMemberService: WorkspaceMemberService,
+  ) {}
+
+  /**
+   * The actor's effective role in the active workspace (workspace_members), not the legacy JWT role.
+   * guest/non-member coerce to the least-privileged 'member', which the user service treats as unable
+   * to change roles.
+   */
+  private async resolveActorRole(userId: string, tenantId: string): Promise<'owner' | 'admin' | 'manager' | 'member'> {
+    const role = await this.workspaceMemberService.getRole(userId, tenantId);
+    return role === 'owner' || role === 'admin' || role === 'manager' ? role : 'member';
+  }
 
   /**
    * Get all members in tenant
@@ -119,12 +127,14 @@ export class UserController {
     @CurrentUser() currentUser: JwtPayload,
     @Body() updateDto: UpdateUserDto,
   ): Promise<UserResponseDto> {
+    const actorRole = await this.resolveActorRole(currentUser.id, tenantId);
+
     // Members can only edit their own profile
-    if (currentUser.role === 'member' && userId !== currentUser.id) {
+    if (actorRole === 'member' && userId !== currentUser.id) {
       throw new ForbiddenException('Members can only edit their own profile');
     }
 
-    const user = await this.service.update(userId, tenantId, updateDto, currentUser.role);
+    const user = await this.service.update(userId, tenantId, updateDto, actorRole);
     return this.service.transformToDto(user);
   }
 
@@ -214,7 +224,8 @@ export class UserController {
     // Remove role from update if present - users can't change their own role
     const { ...profileUpdate } = updateDto;
 
-    const user = await this.service.update(currentUser.id, tenantId, profileUpdate, currentUser.role);
+    const actorRole = await this.resolveActorRole(currentUser.id, tenantId);
+    const user = await this.service.update(currentUser.id, tenantId, profileUpdate, actorRole);
     return this.service.transformToDto(user);
   }
 

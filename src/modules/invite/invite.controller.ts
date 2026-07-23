@@ -21,6 +21,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Public } from '../../common/decorators';
 import { AuthService } from '../auth/auth.service';
 import { AuthResponseDto } from '../auth/dto/auth.dto';
+import { WorkspaceMemberService } from '../workspace/workspace-member.service';
 
 /**
  * Invite Controller
@@ -36,6 +37,7 @@ export class InviteController {
   constructor(
     private readonly service: InviteService,
     private readonly authService: AuthService,
+    private readonly workspaceMemberService: WorkspaceMemberService,
   ) {}
 
   /**
@@ -165,8 +167,10 @@ export class InviteController {
       throw new NotFoundException('Invitation not found');
     }
 
-    // Check if user is admin, owner, or the inviter
-    const isAdminOrOwner = user.role === 'admin' || user.role === 'owner';
+    // Check if user is admin, owner (resolved from the active workspace, not the legacy JWT role),
+    // or the inviter
+    const role = await this.workspaceMemberService.getRole(user.id, tenantId);
+    const isAdminOrOwner = role === 'admin' || role === 'owner';
     const isInviter = rawInvitation.inviterId === user.id;
 
     if (!isAdminOrOwner && !isInviter) {
