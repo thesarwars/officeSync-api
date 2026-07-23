@@ -1,4 +1,4 @@
-import { ConflictException, Inject, Injectable } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
@@ -58,6 +58,19 @@ export class WorkspaceService {
 
       return { id: tenant.id, name: tenant.name, icon: null, role: membership.role, status: membership.status };
     });
+  }
+
+  /**
+   * Leave a workspace. A non-owner's membership is soft-removed; an owner cannot
+   * leave their own workspace (it closes only with account closure). Throws
+   * Forbidden if the caller is not an active member or is the owner.
+   */
+  async leaveWorkspace(userId: string, workspaceId: string): Promise<void> {
+    const membership = await this.workspaceMemberService.assertActiveMember(userId, workspaceId);
+    if (membership.role === 'owner') {
+      throw new ForbiddenException('An owner cannot leave their own workspace');
+    }
+    await this.workspaceMemberService.removeMember(workspaceId, userId);
   }
 
   /**

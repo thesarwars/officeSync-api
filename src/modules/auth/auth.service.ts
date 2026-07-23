@@ -20,6 +20,7 @@ import { TenantService } from '../tenant/tenant.service';
 import { InviteService } from '../invite/invite.service';
 import { TeamService } from '../team/team.service';
 import { WorkspaceMemberService } from '../workspace/workspace-member.service';
+import type { WorkspaceRole } from '../workspace/dto/workspace-member.dto';
 import { UserRole } from '../user/dto/user.dto';
 import { TeamMemberRole } from '../team/dto/team.dto';
 import {
@@ -531,15 +532,17 @@ export class AuthService {
 
     const isNewUser = !user;
 
-    if (user) {
-      // Ensure user is not already bound to another tenant
-      if (user.tenantId && user.tenantId !== metadata.tenantId) {
-        throw new BadRequestException('User already belongs to another organization');
-      }
+    if (!metadata.tenantId) {
+      throw new BadRequestException('Invitation is missing a workspace');
+    }
+    const targetTenantId = metadata.tenantId;
 
-      // Check if user is already a member of this tenant
-      if (user.tenantId && user.tenantId === metadata.tenantId) {
-        throw new BadRequestException('You are already a member of this organization');
+    // Multi-workspace: a user may belong to several workspaces, so only block a
+    // re-join of the *target* workspace (checked against workspace_members).
+    if (user) {
+      const existingMembership = await this.workspaceMemberService.getMembership(user.id, targetTenantId);
+      if (existingMembership && existingMembership.status === 'active') {
+        throw new BadRequestException('You are already a member of this workspace');
       }
     }
 
@@ -590,6 +593,17 @@ export class AuthService {
         );
         this.logger.log(`New user created via invitation: ${member.id} (${email}), timezone: ${timezone || 'UTC'}`);
       }
+
+      // Record the workspace membership — the source of truth going forward — and land the
+      // invitee in this workspace on their next login.
+      await this.workspaceMemberService.addMember(
+        targetTenantId,
+        member.id,
+        tenantRole as WorkspaceRole,
+        undefined,
+        tx,
+      );
+      await this.userService.setLastActiveWorkspace(member.id, targetTenantId, tx);
 
       // Add user to team if specified
       if (metadata.teamId && teamRole) {

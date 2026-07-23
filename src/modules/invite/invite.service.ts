@@ -18,6 +18,7 @@ import { randomBytes } from 'crypto';
 import { MailerService } from '../mailer/mailer.service';
 import { TenantService } from '../tenant/tenant.service';
 import { TeamService } from '../team/team.service';
+import { WorkspaceMemberService } from '../workspace/workspace-member.service';
 import { TeamMemberRole } from '../team/dto/team.dto';
 import { InviteStatus, INVITE_CONFIG, RESENDABLE_STATUSES } from './invite.constants';
 
@@ -33,6 +34,7 @@ export class InviteService {
     private readonly mailerService: MailerService,
     private readonly tenantService: TenantService,
     private readonly teamService: TeamService,
+    private readonly workspaceMemberService: WorkspaceMemberService,
   ) {}
 
   /**
@@ -48,12 +50,12 @@ export class InviteService {
       .where(and(eq(users.email, createDto.email), isNull(users.deletedAt)))
       .limit(1);
 
+    // Multi-workspace: a user may be a member of several workspaces, so only block inviting someone
+    // who is already an active member of THIS workspace (checked against workspace_members).
     if (existingUser) {
-      if (existingUser.tenantId === tenantId) {
-        throw new ConflictException('This user is already a member of your organization');
-      }
-      if (existingUser.tenantId) {
-        throw new ConflictException('This email belongs to a user in another organization');
+      const membership = await this.workspaceMemberService.getMembership(existingUser.id, tenantId);
+      if (membership && membership.status === 'active') {
+        throw new ConflictException('This user is already a member of this workspace');
       }
     }
 

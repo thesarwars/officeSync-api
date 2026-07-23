@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 
 import { CurrentUser } from '../../common/decorators';
@@ -43,6 +43,22 @@ export class WorkspaceController {
   @ApiResponse({ status: 409, description: 'You can own only one workspace' })
   async create(@CurrentUser() currentUser: JwtPayload, @Body() dto: CreateWorkspaceDto): Promise<WorkspaceListItemDto> {
     return this.workspaceService.createWorkspace(currentUser.id, dto);
+  }
+
+  /**
+   * Leave a workspace (non-owners only).
+   */
+  @Post(':id/leave')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Leave a workspace',
+    description: 'Leave a workspace you belong to. An owner cannot leave their own workspace.',
+  })
+  @ApiResponse({ status: 200, description: 'Left the workspace' })
+  @ApiResponse({ status: 403, description: 'Not an active member, or you are the owner' })
+  async leave(@CurrentUser() currentUser: JwtPayload, @Param('id') workspaceId: string): Promise<{ message: string }> {
+    await this.workspaceService.leaveWorkspace(currentUser.id, workspaceId);
+    return { message: 'Left the workspace' };
   }
 
   /**
