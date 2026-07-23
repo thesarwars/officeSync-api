@@ -44,20 +44,30 @@ export class WorkspaceService {
    * concurrent double-create can't slip a second owner through.
    */
   async createWorkspace(userId: string, dto: CreateWorkspaceDto): Promise<WorkspaceListItemDto> {
-    return this.db.transaction(async (tx) => {
-      if ((await this.workspaceMemberService.countOwnerships(userId, tx)) >= 1) {
+    try {
+      return await this.db.transaction(async (tx) => {
+        if ((await this.workspaceMemberService.countOwnerships(userId, tx)) >= 1) {
+          throw new ConflictException('You can own only one workspace');
+        }
+
+        const tenant = await this.tenantService.create(
+          { name: dto.name, companyType: dto.companyType, teamSize: dto.teamSize },
+          tx,
+        );
+        const membership = await this.workspaceMemberService.addMember(tenant.id, userId, 'owner', userId, tx);
+        await this.userService.setLastActiveWorkspace(userId, tenant.id, tx);
+
+        return { id: tenant.id, name: tenant.name, icon: null, role: membership.role, status: membership.status };
+      });
+    } catch (err) {
+      // DB-level backstop: a concurrent double-create that slips past the count check trips the
+      // one-owner partial unique index (23505). Surface it as the same friendly cap error.
+      const e = err as { code?: string; constraint?: string };
+      if (e.code === '23505' && e.constraint === 'workspace_members_one_owner_per_user') {
         throw new ConflictException('You can own only one workspace');
       }
-
-      const tenant = await this.tenantService.create(
-        { name: dto.name, companyType: dto.companyType, teamSize: dto.teamSize },
-        tx,
-      );
-      const membership = await this.workspaceMemberService.addMember(tenant.id, userId, 'owner', userId, tx);
-      await this.userService.setLastActiveWorkspace(userId, tenant.id, tx);
-
-      return { id: tenant.id, name: tenant.name, icon: null, role: membership.role, status: membership.status };
-    });
+      throw err;
+    }
   }
 
   /**

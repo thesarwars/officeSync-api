@@ -108,6 +108,21 @@ describe('STORY-010 create + list workspaces', () => {
       // Transaction rolled back — no tenant leaked.
       expect((await ctx.db.select().from(tenants)).length).toBe(before);
     });
+
+    it('the DB rejects a second active owner membership for the same user (owner-cap backstop)', async () => {
+      const a = await createTenant(ctx.db);
+      const b = await createTenant(ctx.db);
+      const user = await createUser(ctx.db, a.id);
+      await ctx.db
+        .insert(workspaceMembers)
+        .values({ tenantId: a.id, userId: user.id, role: 'owner', status: 'active', joinedAt: new Date() });
+
+      await expect(
+        ctx.db
+          .insert(workspaceMembers)
+          .values({ tenantId: b.id, userId: user.id, role: 'owner', status: 'active', joinedAt: new Date() }),
+      ).rejects.toThrow();
+    });
   });
 
   describe('GET /workspaces', () => {

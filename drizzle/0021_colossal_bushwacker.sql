@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "workspace_members_one_owner_per_user" ON "workspace_members" USING btree ("user_id") WHERE role = 'owner' AND deleted_at IS NULL;

@@ -1,6 +1,7 @@
 import './setup/env';
 
 import request from 'supertest';
+import { decode } from 'jsonwebtoken';
 import { and, eq } from 'drizzle-orm';
 
 import { AuthService } from '../../src/modules/auth/auth.service';
@@ -134,6 +135,32 @@ describe('STORY-011 workspace invite accept + leave', () => {
         .where(and(eq(workspaceMembers.tenantId, b.id), eq(workspaceMembers.userId, invitee.id)));
       expect(rows).toHaveLength(1);
     });
+
+    it('scopes the post-accept token and profile to the joined workspace, not the invitee’s existing one', async () => {
+      const a = await createTenant(ctx.db); // invitee already owns this
+      const b = await createTenant(ctx.db); // invited here
+      const inviter = await createUser(ctx.db, b.id);
+      const invitee = await createUser(ctx.db, a.id, { role: 'owner' });
+      await membership(a.id, invitee.id, 'owner');
+      await ctx.db.update(users).set({ lastActiveWorkspaceId: a.id }).where(eq(users.id, invitee.id));
+      const invite = await ctx.app
+        .get(InviteService)
+        .create(b.id, inviter.id, { email: invitee.email, tenantRole: UserRole.MEMBER });
+
+      const result = (await acceptInvitation({
+        tenantId: b.id,
+        inviteToken: invite.token,
+        msUserId: invitee.msUserId!,
+        email: invitee.email,
+      })) as { accessToken: string; user: { tenantId: string | null; role: string } };
+
+      // The just-issued token AND the returned profile reflect B (joined), not A (their old workspace).
+      const claims = decode(result.accessToken) as { tenantId: string; role: string };
+      expect(claims.tenantId).toBe(b.id);
+      expect(claims.role).toBe('member');
+      expect(result.user.tenantId).toBe(b.id);
+      expect(result.user.role).toBe('member');
+    });
   });
 
   describe('POST /workspaces/:id/leave', () => {
@@ -162,6 +189,20 @@ describe('STORY-011 workspace invite accept + leave', () => {
       expect(res.status).toBe(403);
       expect(errorBody(res).message).toBe('An owner cannot leave their own workspace');
       expect(await service.getRole(user.id, b.id)).toBe('owner');
+    });
+
+    it('revokes tenant-scoped access on the next request after a non-owner leaves', async () => {
+      const b = await createTenant(ctx.db);
+      const user = await createUser(ctx.db, b.id, { role: 'member' });
+      await membership(b.id, user.id, 'member');
+      const authz = bearer(user, b.id, 'member');
+
+      // Active member: a tenant-scoped read works.
+      expect((await request(ctx.server).get('/members').set('Authorization', authz)).status).toBe(200);
+
+      // After leaving, the SAME token is rejected by TenantGuard (no longer an active member).
+      await request(ctx.server).post(`/workspaces/${b.id}/leave`).set('Authorization', authz);
+      expect((await request(ctx.server).get('/members').set('Authorization', authz)).status).toBe(403);
     });
   });
 

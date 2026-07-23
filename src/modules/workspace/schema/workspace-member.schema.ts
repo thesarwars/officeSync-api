@@ -1,5 +1,5 @@
 import { pgTable, uuid, timestamp, pgEnum, index, uniqueIndex } from 'drizzle-orm/pg-core';
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import { tenants } from '../../tenant/schema/tenant.schema';
 import { users } from '../../user/schema/user.schema';
 
@@ -52,6 +52,11 @@ export const workspaceMembers = pgTable(
     tenantUserUnique: uniqueIndex('workspace_members_tenant_user_unique').on(table.tenantId, table.userId),
     userIdx: index('workspace_members_user_idx').on(table.userId),
     tenantIdx: index('workspace_members_tenant_idx').on(table.tenantId),
+    // Enforce the "own at most one workspace" cap at the DB level, as a race-proof backstop to the
+    // service-layer count (a concurrent double-create can't produce two active owner memberships).
+    oneOwnerPerUser: uniqueIndex('workspace_members_one_owner_per_user')
+      .on(table.userId)
+      .where(sql`role = 'owner' AND deleted_at IS NULL`),
   }),
 );
 

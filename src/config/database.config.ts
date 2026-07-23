@@ -26,6 +26,12 @@ export type DbExecutor = Database | DbTransaction;
  * Includes connection pooling, SSL support, and error handling
  */
 export const createDrizzleClient = (config: ConfigService, logger?: Logger): Database => {
+  // Coerce DB_SSL ourselves: the Nest app validates it to a boolean, but standalone
+  // consumers (e.g. the backfill CLI) pass a bare ConfigService that returns the raw
+  // string, and the string "false" is truthy. Treat only true/"true" as enabled.
+  const dbSsl = config.get<boolean | string>('DB_SSL', false);
+  const sslEnabled = dbSsl === true || dbSsl === 'true';
+
   const poolConfig: PoolConfig = {
     host: config.getOrThrow<string>('DB_HOST'),
     port: config.getOrThrow<number>('DB_PORT'),
@@ -36,7 +42,7 @@ export const createDrizzleClient = (config: ConfigService, logger?: Logger): Dat
     max: config.get<number>('DB_POOL_MAX', 10),
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
-    ssl: config.get<boolean>('DB_SSL', false) ? { rejectUnauthorized: false } : false,
+    ssl: sslEnabled ? { rejectUnauthorized: false } : false,
   };
 
   const pool = new Pool(poolConfig);

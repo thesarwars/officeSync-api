@@ -296,8 +296,9 @@ export class AuthService {
         await this.userService.updateAvatarById(user.id, avatarUrl);
       }
 
-      // Issue application JWT tokens
-      const jwtTokens = this.generateTokens(user, await this.resolveActiveContext(user.id, user.lastActiveWorkspaceId));
+      // Issue application JWT tokens scoped to the active workspace (last-active → owned → first).
+      const active = await this.resolveActiveContext(user.id, user.lastActiveWorkspaceId);
+      const jwtTokens = this.generateTokens(user, active);
 
       // Determine onboarding requirement
       const hasTenant = Boolean(user.tenantId);
@@ -308,6 +309,12 @@ export class AuthService {
       const needsOnboarding = !hasTenant || !isTenantOnboarded;
 
       const userProfile = await this.getUserProfile(user.id);
+      // Keep the returned profile's workspace in sync with the token scope, so the client's
+      // active-workspace indicator matches what the JWT is actually scoped to.
+      if (active) {
+        userProfile.tenantId = active.tenantId;
+        userProfile.role = active.role;
+      }
       const redirectTo = stateData.redirectTo || '/';
       const nextPageUrl = needsOnboarding ? '/onboarding' : redirectTo;
 
@@ -637,10 +644,16 @@ export class AuthService {
       await this.userService.updateAvatarById(user.id, avatarUrl);
     }
 
-    // Generate JWT tokens
-    const jwtTokens = this.generateTokens(user, await this.resolveActiveContext(user.id, user.lastActiveWorkspaceId));
+    // Scope the just-issued token and the returned profile to the workspace they just joined,
+    // not their stale last-active one (the in-memory user object predates the last-active write).
+    const active = await this.resolveActiveContext(user.id, targetTenantId);
+    const jwtTokens = this.generateTokens(user, active);
 
     const userProfile = await this.getUserProfile(user.id);
+    if (active) {
+      userProfile.tenantId = active.tenantId;
+      userProfile.role = active.role;
+    }
     const nextPageUrl = stateData.redirectTo || '/';
 
     return {
