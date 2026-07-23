@@ -316,6 +316,17 @@ export class UserService {
   }
 
   /**
+   * Records the workspace the user last activated, so login lands them there
+   * next time (STORY-009). Written when a user switches workspaces.
+   */
+  async setLastActiveWorkspace(userId: string, tenantId: string): Promise<void> {
+    await this.db
+      .update(users)
+      .set({ lastActiveWorkspaceId: tenantId, updatedAt: new Date() })
+      .where(eq(users.id, userId));
+  }
+
+  /**
    * Check if user has specific role
    */
   async hasRole(userId: string, tenantId: string, role: UserRole): Promise<boolean> {

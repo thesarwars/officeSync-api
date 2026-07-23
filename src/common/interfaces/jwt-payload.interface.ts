@@ -19,9 +19,10 @@ export interface JwtPayload {
   email: string;
 
   /**
-   * User role within the tenant
+   * User role within the active workspace (from workspace_members). Includes
+   * 'guest' for read-only external members (EPIC-02).
    */
-  role: 'owner' | 'admin' | 'manager' | 'member';
+  role: 'owner' | 'admin' | 'manager' | 'member' | 'guest';
 
   /**
    * Microsoft user ID

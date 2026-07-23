@@ -64,6 +64,27 @@ export class WorkspaceMemberService {
     return membership.role;
   }
 
+  /**
+   * The workspace a user should land in: their last-active one if still an
+   * active member, else a workspace they own, else their first active
+   * membership. Null when they have no active membership (e.g. onboarding not
+   * yet complete).
+   */
+  async resolveActiveWorkspace(
+    userId: string,
+    preferredTenantId?: string | null,
+  ): Promise<{ tenantId: string; role: WorkspaceRole } | null> {
+    const active = (await this.listForUser(userId)).filter((m) => m.status === 'active');
+    if (active.length === 0) return null;
+
+    const pick =
+      (preferredTenantId ? active.find((m) => m.tenantId === preferredTenantId) : undefined) ??
+      active.find((m) => m.role === 'owner') ??
+      active[0];
+
+    return { tenantId: pick.tenantId, role: pick.role };
+  }
+
   /** Throws unless the user is an active member of the workspace. */
   async assertActiveMember(userId: string, tenantId: string): Promise<WorkspaceMember> {
     const membership = await this.getMembership(userId, tenantId);

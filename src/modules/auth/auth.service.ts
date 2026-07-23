@@ -19,6 +19,7 @@ import { UserService } from '../user/user.service';
 import { TenantService } from '../tenant/tenant.service';
 import { InviteService } from '../invite/invite.service';
 import { TeamService } from '../team/team.service';
+import { WorkspaceMemberService } from '../workspace/workspace-member.service';
 import { UserRole } from '../user/dto/user.dto';
 import { TeamMemberRole } from '../team/dto/team.dto';
 import {
@@ -73,6 +74,7 @@ export class AuthService {
     private inviteService: InviteService,
     private teamService: TeamService,
     private storageService: StorageService,
+    private workspaceMemberService: WorkspaceMemberService,
   ) {
     // Initialize MSAL client
     this.redirectUri = this.configService.get<string>('MS_REDIRECT_URI')!;
@@ -294,7 +296,7 @@ export class AuthService {
       }
 
       // Issue application JWT tokens
-      const jwtTokens = this.generateTokens(user);
+      const jwtTokens = this.generateTokens(user, await this.resolveActiveContext(user.id, user.lastActiveWorkspaceId));
 
       // Determine onboarding requirement
       const hasTenant = Boolean(user.tenantId);
@@ -328,20 +330,25 @@ export class AuthService {
   /**
    * Generate JWT access and refresh tokens
    */
-  generateTokens(user: {
-    id: string;
-    tenantId: string | null;
-    email: string;
-    displayName: string;
-    role: string;
-    msUserId: string | null;
-  }): TokensResponseDto {
+  generateTokens(
+    user: {
+      id: string;
+      tenantId: string | null;
+      email: string;
+      displayName: string;
+      role: string;
+      msUserId: string | null;
+    },
+    active?: { tenantId: string | null; role: string },
+  ): TokensResponseDto {
+    // `active` overrides the workspace baked into the token (from a switch, or the login default
+    // resolved from workspace_members). Absent it, fall back to the user's stored tenant/role.
     const payload: UserPayload = {
       id: user.id,
-      tenantId: user.tenantId,
+      tenantId: active?.tenantId ?? user.tenantId,
       email: user.email,
       displayName: user.displayName,
-      role: user.role,
+      role: active?.role ?? user.role,
       msUserId: user.msUserId,
     };
 
@@ -360,6 +367,18 @@ export class AuthService {
       refreshToken,
       expiresIn: this.parseExpires(this.configService.get('JWT_EXPIRES_IN', '24h')),
     };
+  }
+
+  /**
+   * The workspace to bake into a login/refresh token: the user's last-active one,
+   * else owned, else first membership. undefined when the user has no membership
+   * yet (e.g. pre-onboarding), so the token falls back to their stored values.
+   */
+  private async resolveActiveContext(
+    userId: string,
+    lastActiveWorkspaceId: string | null,
+  ): Promise<{ tenantId: string; role: string } | undefined> {
+    return (await this.workspaceMemberService.resolveActiveWorkspace(userId, lastActiveWorkspaceId)) ?? undefined;
   }
 
   /**
@@ -389,10 +408,16 @@ export class AuthService {
   /**
    * Validate user exists and is active
    */
-  async validateUser(
-    userId: string,
-  ): Promise<
-    | { id: string; tenantId: string | null; email: string; displayName: string; role: string; msUserId: string | null }
+  async validateUser(userId: string): Promise<
+    | {
+        id: string;
+        tenantId: string | null;
+        email: string;
+        displayName: string;
+        role: string;
+        msUserId: string | null;
+        lastActiveWorkspaceId: string | null;
+      }
     | undefined
   > {
     const user = await this.db.query.users.findFirst({
@@ -459,7 +484,7 @@ export class AuthService {
         throw new UnauthorizedException('User not found');
       }
 
-      return this.generateTokens(user);
+      return this.generateTokens(user, await this.resolveActiveContext(user.id, user.lastActiveWorkspaceId));
     } catch {
       throw new UnauthorizedException('Invalid refresh token');
     }
@@ -599,7 +624,7 @@ export class AuthService {
     }
 
     // Generate JWT tokens
-    const jwtTokens = this.generateTokens(user);
+    const jwtTokens = this.generateTokens(user, await this.resolveActiveContext(user.id, user.lastActiveWorkspaceId));
 
     const userProfile = await this.getUserProfile(user.id);
     const nextPageUrl = stateData.redirectTo || '/';

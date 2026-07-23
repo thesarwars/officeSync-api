@@ -8,6 +8,7 @@ import { users, tenants, teams, invites } from '../../schema';
 import { TenantService } from '../tenant/tenant.service';
 import { UserService } from '../user/user.service';
 import { TeamService } from '../team/team.service';
+import { WorkspaceMemberService } from '../workspace/workspace-member.service';
 import { TeamMemberRole } from '../team/dto/team.dto';
 import { InviteService } from '../invite/invite.service';
 import { BillingService } from '../billing/billing.service';
@@ -40,6 +41,7 @@ export class OnboardingService {
     private readonly tenantService: TenantService,
     private readonly userService: UserService,
     private readonly teamService: TeamService,
+    private readonly workspaceMemberService: WorkspaceMemberService,
     private readonly inviteService: InviteService,
     private readonly billingService: BillingService,
   ) {}
@@ -69,6 +71,10 @@ export class OnboardingService {
         updatedAt: new Date(),
       })
       .where(eq(users.id, userId));
+
+    // Register the owner in workspace_members so the per-workspace role system (STORY-008) and the
+    // active-workspace switch/login-default (STORY-009) work for newly-onboarded users too.
+    await this.workspaceMemberService.addMember(tenant.id, userId, 'owner');
 
     this.logger.log(`Tenant created and linked to user: ${tenant.id}`);
 
