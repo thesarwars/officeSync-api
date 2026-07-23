@@ -68,7 +68,7 @@ export function toPayload(user: {
   email: string;
   displayName: string;
   role: string;
-  msUserId: string;
+  msUserId: string | null;
 }): TestUserPayload {
   return {
     id: user.id,

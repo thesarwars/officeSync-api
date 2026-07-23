@@ -334,7 +334,7 @@ export class AuthService {
     email: string;
     displayName: string;
     role: string;
-    msUserId: string;
+    msUserId: string | null;
   }): TokensResponseDto {
     const payload: UserPayload = {
       id: user.id,
@@ -392,7 +392,7 @@ export class AuthService {
   async validateUser(
     userId: string,
   ): Promise<
-    | { id: string; tenantId: string | null; email: string; displayName: string; role: string; msUserId: string }
+    | { id: string; tenantId: string | null; email: string; displayName: string; role: string; msUserId: string | null }
     | undefined
   > {
     const user = await this.db.query.users.findFirst({

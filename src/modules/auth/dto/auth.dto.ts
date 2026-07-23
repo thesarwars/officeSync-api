@@ -62,7 +62,9 @@ export interface UserPayload {
   email: string;
   displayName: string;
   role: string;
-  msUserId: string;
+  // Nullable since users.ms_user_id was relaxed for email-authenticated guests (EPIC-01/02);
+  // Microsoft-authenticated users always carry one.
+  msUserId: string | null;
 }
 
 /**

@@ -16,7 +16,7 @@ export interface TestUserPayload {
   email: string;
   displayName: string;
   role: string;
-  msUserId: string;
+  msUserId: string | null;
 }
 
 export interface TestContext {

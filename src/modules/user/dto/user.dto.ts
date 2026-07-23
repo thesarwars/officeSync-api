@@ -171,8 +171,8 @@ export class UserResponseDto {
   @ApiProperty({ description: 'Tenant UUID', nullable: true })
   tenantId: string | null;
 
-  @ApiProperty({ description: 'Microsoft user ID' })
-  msUserId: string;
+  @ApiProperty({ description: 'Microsoft user ID', nullable: true })
+  msUserId: string | null;
 
   @ApiProperty({ description: 'Email address' })
   email: string;

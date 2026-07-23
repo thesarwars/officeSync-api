@@ -14,7 +14,13 @@ export const userRoleEnum = pgEnum('user_role', ['owner', 'admin', 'manager', 'm
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }), // Nullable until onboarding completes
-  msUserId: text('ms_user_id').notNull().unique(),
+  // Nullable for EPIC-01/02: guests authenticate by email (magic link), not Microsoft, so they have no
+  // ms_user_id. Existing users all have one, so relaxing NOT NULL is non-breaking. The UNIQUE index stays —
+  // Postgres treats multiple NULLs as distinct, so many guest rows with NULL are allowed.
+  msUserId: text('ms_user_id').unique(),
+  // The workspace to activate on next login ("default = last used"). Nullable; falls back to the user's
+  // owned workspace or first membership. Legacy `tenant_id` is retained for backward compatibility.
+  lastActiveWorkspaceId: uuid('last_active_workspace_id').references(() => tenants.id),
   email: text('email').notNull().unique(),
   displayName: text('display_name').notNull(),
   avatarUrl: text('avatar_url'),

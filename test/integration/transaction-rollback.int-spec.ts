@@ -164,7 +164,7 @@ describe('multi-table write rollback', () => {
           tenantId: tenant.id,
           teamId: team.id,
           inviteToken: invite.token,
-          msUserId: invitee.msUserId,
+          msUserId: invitee.msUserId!,
           email: invitee.email,
         }),
       ).rejects.toThrow('forced failure in addMember');
@@ -200,7 +200,7 @@ describe('multi-table write rollback', () => {
         tenantId: tenant.id,
         teamId: team.id,
         inviteToken: invite.token,
-        msUserId: invitee.msUserId,
+        msUserId: invitee.msUserId!,
         email: invitee.email,
       });
 
