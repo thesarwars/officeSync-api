@@ -1,23 +1,64 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Inject, Injectable } from '@nestjs/common';
 
+import { DRIZZLE_CLIENT } from '../../core/db';
+import type { Database } from '../../core/db';
 import type { JwtPayload } from '../../common/interfaces/jwt-payload.interface';
 import { AuthService } from '../auth/auth.service';
+import { TenantService } from '../tenant/tenant.service';
 import { UserService } from '../user/user.service';
 import { WorkspaceMemberService } from './workspace-member.service';
 import type { SwitchWorkspaceResponseDto } from './dto/switch-workspace.dto';
+import type { CreateWorkspaceDto, WorkspaceListItemDto } from './dto/workspace.dto';
 
 /**
  * WorkspaceService
- * Workspace-level operations (switching active workspace here; create/list land
- * in STORY-010). Membership reads/writes go through WorkspaceMemberService.
+ * Workspace-level operations (create, list, switch). Membership reads/writes go
+ * through WorkspaceMemberService; tenant creation reuses TenantService.
  */
 @Injectable()
 export class WorkspaceService {
   constructor(
+    @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     private readonly workspaceMemberService: WorkspaceMemberService,
+    private readonly tenantService: TenantService,
     private readonly userService: UserService,
     private readonly authService: AuthService,
   ) {}
+
+  /** Every workspace the caller belongs to, with their role and status in each. */
+  async listMyWorkspaces(userId: string): Promise<WorkspaceListItemDto[]> {
+    const memberships = await this.workspaceMemberService.listForUser(userId);
+    return memberships.map((m) => ({
+      id: m.tenantId,
+      name: m.name,
+      icon: null,
+      role: m.role,
+      status: m.status,
+    }));
+  }
+
+  /**
+   * Create a workspace: insert the tenant (reusing TenantService) and the
+   * caller's owner membership in one transaction, then point their last-active
+   * at it. A user may own at most one workspace — enforced inside the tx so a
+   * concurrent double-create can't slip a second owner through.
+   */
+  async createWorkspace(userId: string, dto: CreateWorkspaceDto): Promise<WorkspaceListItemDto> {
+    return this.db.transaction(async (tx) => {
+      if ((await this.workspaceMemberService.countOwnerships(userId, tx)) >= 1) {
+        throw new ConflictException('You can own only one workspace');
+      }
+
+      const tenant = await this.tenantService.create(
+        { name: dto.name, companyType: dto.companyType, teamSize: dto.teamSize },
+        tx,
+      );
+      const membership = await this.workspaceMemberService.addMember(tenant.id, userId, 'owner', userId, tx);
+      await this.userService.setLastActiveWorkspace(userId, tenant.id, tx);
+
+      return { id: tenant.id, name: tenant.name, icon: null, role: membership.role, status: membership.status };
+    });
+  }
 
   /**
    * Switch the caller's active workspace: verify active membership, record it as

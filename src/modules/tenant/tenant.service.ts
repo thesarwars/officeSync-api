@@ -1,7 +1,7 @@
 import { Injectable, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
 import { eq, and, isNull } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
-import type { Database, DbTransaction } from '../../core/db';
+import type { Database, DbExecutor, DbTransaction } from '../../core/db';
 import { Logger } from 'nestjs-pino';
 import { tenants, tenantPreferences, Tenant, TenantPreferences } from './schema/tenant.schema';
 import { UpdateTenantDto, UpdateTenantPreferencesDto, TenantStatus } from './dto/tenant.dto';
@@ -187,10 +187,11 @@ export class TenantService {
   /**
    * Create new tenant (used during onboarding)
    */
-  async create(data: { name: string; companyType?: string; teamSize?: string }): Promise<Tenant> {
+  async create(data: { name: string; companyType?: string; teamSize?: string }, tx?: DbTransaction): Promise<Tenant> {
+    const executor: DbExecutor = tx ?? this.db;
     this.logger.log(`Creating new tenant: ${data.name}`);
 
-    const [tenant] = await this.db
+    const [tenant] = await executor
       .insert(tenants)
       .values({
         name: data.name,

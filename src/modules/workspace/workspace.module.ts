@@ -2,6 +2,7 @@ import { forwardRef, Global, Module } from '@nestjs/common';
 
 import { DatabaseModule } from '../../core/db';
 import { AuthModule } from '../auth/auth.module';
+import { TenantModule } from '../tenant/tenant.module';
 import { UserModule } from '../user/user.module';
 import { WorkspaceController } from './workspace.controller';
 import { WorkspaceMemberService } from './workspace-member.service';
@@ -18,7 +19,7 @@ import { WorkspaceService } from './workspace.service';
  */
 @Global()
 @Module({
-  imports: [DatabaseModule, forwardRef(() => AuthModule), UserModule],
+  imports: [DatabaseModule, forwardRef(() => AuthModule), UserModule, TenantModule],
   controllers: [WorkspaceController],
   providers: [WorkspaceMemberService, WorkspaceService],
   exports: [WorkspaceMemberService],

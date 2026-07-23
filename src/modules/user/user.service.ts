@@ -319,8 +319,9 @@ export class UserService {
    * Records the workspace the user last activated, so login lands them there
    * next time (STORY-009). Written when a user switches workspaces.
    */
-  async setLastActiveWorkspace(userId: string, tenantId: string): Promise<void> {
-    await this.db
+  async setLastActiveWorkspace(userId: string, tenantId: string, tx?: DbTransaction): Promise<void> {
+    const executor: DbExecutor = tx ?? this.db;
+    await executor
       .update(users)
       .set({ lastActiveWorkspaceId: tenantId, updatedAt: new Date() })
       .where(eq(users.id, userId));

@@ -1,5 +1,5 @@
 import { Injectable, Inject, ConflictException, ForbiddenException } from '@nestjs/common';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { Logger } from 'nestjs-pino';
 
 import { DRIZZLE_CLIENT } from '../../core/db';
@@ -35,6 +35,23 @@ export class WorkspaceMemberService {
       .from(workspaceMembers)
       .innerJoin(tenants, eq(workspaceMembers.tenantId, tenants.id))
       .where(and(eq(workspaceMembers.userId, userId), isNull(workspaceMembers.deletedAt)));
+  }
+
+  /** How many active workspaces this user owns — used to enforce the one-owned cap. */
+  async countOwnerships(userId: string, tx?: DbExecutor): Promise<number> {
+    const executor = tx ?? this.db;
+    const [row] = await executor
+      .select({ count: sql<number>`count(*)::int` })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.userId, userId),
+          eq(workspaceMembers.role, 'owner'),
+          eq(workspaceMembers.status, 'active'),
+          isNull(workspaceMembers.deletedAt),
+        ),
+      );
+    return row?.count ?? 0;
   }
 
   /** The membership row for a (user, workspace) pair, or null if there is none. */
