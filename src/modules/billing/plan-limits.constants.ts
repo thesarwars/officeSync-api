@@ -24,3 +24,25 @@ export const FREE_LIMITS: PlanLimits = {
   emailSignature: false,
   guestsEnabled: false,
 };
+
+/**
+ * Limits for the onboarding trial plan (EPIC-03). A newly-onboarded workspace
+ * gets a generous, Pro-equivalent trial so it can actually be evaluated —
+ * without this the trial plan had null limits and silently resolved to Free
+ * (1 project, no guests) the moment enforcement went live. The trial plan is
+ * kept `active: false` so it never appears in the public plan catalog; EPIC-04
+ * downgrades to Free when the trial ends.
+ */
+export const TRIAL_LIMITS: PlanLimits = {
+  maxUsers: 10,
+  maxProjects: 10,
+  maxTasks: 500,
+  maxGuestsPerProject: 1,
+  storageBytes: 5 * GB,
+  historyDays: null,
+  ganttEnabled: true,
+  advancedSearch: true,
+  followUpReminders: true,
+  emailSignature: true,
+  guestsEnabled: true,
+};

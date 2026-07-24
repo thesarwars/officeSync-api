@@ -9,6 +9,8 @@ import { tasks } from '../task/schema/task.schema';
 import { users } from '../user/schema/user.schema';
 import { taskStatuses, projectUpdateTypes } from '../settings/schema/settings.schema';
 import { TimelineEventDto, TimelineResponseDto, TimelineQueryDto } from './dto/timeline.dto';
+import { EntitlementsService } from '../billing/entitlements.service';
+import { historyCutoff } from '../billing/history-cutoff.util';
 
 /**
  * Timeline Service
@@ -19,7 +21,10 @@ import { TimelineEventDto, TimelineResponseDto, TimelineQueryDto } from './dto/t
 export class TimelineService {
   private readonly logger = new Logger(TimelineService.name);
 
-  constructor(@Inject(DRIZZLE_CLIENT) private readonly db: Database) {}
+  constructor(
+    @Inject(DRIZZLE_CLIENT) private readonly db: Database,
+    private readonly entitlements: EntitlementsService,
+  ) {}
 
   /**
    * Get project timeline with pagination
@@ -43,32 +48,31 @@ export class TimelineService {
       throw new NotFoundException('Project not found');
     }
 
+    // History window (EPIC-03): the timeline is a denormalized feed of the same
+    // content the history limit hides (comments/notes/files/updates), so it gets
+    // the same cutoff — on eventTimestamp — for both the page and the count.
+    const cutoff = await this.entitlements.getHistoryCutoff(tenantId);
+    const timelineWhere = and(
+      eq(projectTimelines.projectId, projectId),
+      eq(projectTimelines.tenantId, tenantId),
+      isNull(projectTimelines.deletedAt),
+      historyCutoff(projectTimelines.eventTimestamp, cutoff),
+    );
+
     // Query timeline events from denormalized table (FAST!)
     const timelineEvents = await this.db
       .select()
       .from(projectTimelines)
-      .where(
-        and(
-          eq(projectTimelines.projectId, projectId),
-          eq(projectTimelines.tenantId, tenantId),
-          isNull(projectTimelines.deletedAt),
-        ),
-      )
+      .where(timelineWhere)
       .orderBy(desc(projectTimelines.eventTimestamp), desc(projectTimelines.id))
       .limit(limit)
       .offset(offset);
 
-    // Get total count
+    // Get total count (same history window)
     const [{ count }] = await this.db
       .select({ count: sql<number>`count(*)` })
       .from(projectTimelines)
-      .where(
-        and(
-          eq(projectTimelines.projectId, projectId),
-          eq(projectTimelines.tenantId, tenantId),
-          isNull(projectTimelines.deletedAt),
-        ),
-      );
+      .where(timelineWhere);
 
     const total = Number(count);
 

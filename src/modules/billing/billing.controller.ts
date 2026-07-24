@@ -61,7 +61,10 @@ export class BillingController {
   }
 
   @Get('plans')
-  @ApiOperation({ summary: 'Plan catalog', description: 'Active plans with pricing + limits, for the upgrade chooser.' })
+  @ApiOperation({
+    summary: 'Plan catalog',
+    description: 'Active plans with pricing + limits, for the upgrade chooser.',
+  })
   @ApiResponse({ status: 200, description: 'Plans list' })
   async getPlans() {
     return this.db

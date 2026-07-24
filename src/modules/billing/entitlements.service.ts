@@ -21,7 +21,7 @@ export type FeatureFlag = 'ganttEnabled' | 'advancedSearch' | 'followUpReminders
 /** Usage vs limits snapshot for the billing UI (STORY-022). */
 export interface UsageSnapshot {
   limits: PlanLimits;
-  usage: { projects: number; tasks: number; users: number; storageBytes: number };
+  usage: { projects: number; tasks: number; users: number; guests: number; storageBytes: number };
 }
 
 /**
@@ -84,6 +84,22 @@ export class EntitlementsService {
           eq(workspaceMembers.tenantId, tenantId),
           eq(workspaceMembers.status, 'active'),
           ne(workspaceMembers.role, 'guest'),
+          isNull(workspaceMembers.deletedAt),
+        ),
+      );
+    return row?.count ?? 0;
+  }
+
+  /** Active guest members in the workspace (across all projects). */
+  private async countGuests(tenantId: string): Promise<number> {
+    const [row] = await this.db
+      .select({ count: sql<number>`count(distinct ${workspaceMembers.userId})::int` })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.tenantId, tenantId),
+          eq(workspaceMembers.status, 'active'),
+          eq(workspaceMembers.role, 'guest'),
           isNull(workspaceMembers.deletedAt),
         ),
       );
@@ -206,13 +222,17 @@ export class EntitlementsService {
 
   /** Usage vs limits for the billing UI (STORY-022). */
   async getUsage(tenantId: string): Promise<UsageSnapshot> {
-    const [limits, projectsUsed, tasksUsed, usersUsed, storageBytes] = await Promise.all([
+    const [limits, projectsUsed, tasksUsed, usersUsed, guestsUsed, storageBytes] = await Promise.all([
       this.getLimits(tenantId),
       this.count(projects, tenantId),
       this.count(tasks, tenantId),
       this.countUsers(tenantId),
+      this.countGuests(tenantId),
       this.storageUsed(tenantId),
     ]);
-    return { limits, usage: { projects: projectsUsed, tasks: tasksUsed, users: usersUsed, storageBytes } };
+    return {
+      limits,
+      usage: { projects: projectsUsed, tasks: tasksUsed, users: usersUsed, guests: guestsUsed, storageBytes },
+    };
   }
 }

@@ -3,7 +3,8 @@ import './setup/env';
 import { and, eq } from 'drizzle-orm';
 
 import { EntitlementsService } from '../../src/modules/billing/entitlements.service';
-import { FREE_LIMITS } from '../../src/modules/billing/plan-limits.constants';
+import { BillingService } from '../../src/modules/billing/billing.service';
+import { FREE_LIMITS, TRIAL_LIMITS } from '../../src/modules/billing/plan-limits.constants';
 import { files, plans, projects, subscriptions, tasks, workspaceMembers } from '../../src/schema';
 import { createProject, createTenant, createUser, subscribeTenant } from './setup/factories';
 import { createTestApp, truncateAll, type TestContext } from './setup/test-app';
@@ -51,6 +52,17 @@ describe('STORY-019 entitlements', () => {
       const tenant = await createTenant(ctx.db);
       await subscribeTenant(ctx.db, tenant.id, 'pro');
       expect(await entitlements.getLimits(tenant.id)).toMatchObject({ maxProjects: 10, guestsEnabled: true });
+    });
+
+    it('a newly-onboarded trial workspace gets generous limits, not Free', async () => {
+      const tenant = await createTenant(ctx.db);
+      // Mirrors onboarding.startTrial → a real trial with Pro-equivalent limits.
+      await ctx.app.get(BillingService).createTrialSubscription(tenant.id);
+
+      const limits = await entitlements.getLimits(tenant.id);
+      expect(limits).toEqual(TRIAL_LIMITS);
+      expect(limits.guestsEnabled).toBe(true); // NOT Free (which is false)
+      expect(limits.maxProjects).toBe(10);
     });
 
     it('merges limits_override field-by-field over the plan', async () => {
