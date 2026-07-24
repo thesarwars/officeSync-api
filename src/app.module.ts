@@ -19,6 +19,7 @@ import { TenantModule } from './modules/tenant/tenant.module';
 import { UserModule } from './modules/user/user.module';
 import { TeamModule } from './modules/team/team.module';
 import { WorkspaceModule } from './modules/workspace/workspace.module';
+import { GuestModule } from './modules/guest/guest.module';
 import { InviteModule } from './modules/invite/invite.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { ProjectModule } from './modules/project/project.module';
@@ -91,6 +92,7 @@ import { ChatModule } from './modules/chat/chat.module';
     UserModule,
     TeamModule,
     WorkspaceModule,
+    GuestModule,
     InviteModule,
     BillingModule,
     ProjectModule,
