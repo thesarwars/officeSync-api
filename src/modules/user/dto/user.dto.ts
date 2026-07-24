@@ -184,7 +184,7 @@ export class UserResponseDto {
   avatarUrl?: string | null;
 
   @ApiProperty({ description: 'User role', enum: UserRole })
-  role: 'owner' | 'admin' | 'manager' | 'member';
+  role: 'owner' | 'admin' | 'manager' | 'member' | 'guest';
 
   @ApiPropertyOptional({ description: 'Team membership info', type: UserTeamDto, nullable: true })
   team?: UserTeamDto | null;

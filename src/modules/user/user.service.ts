@@ -6,7 +6,7 @@ import {
   ForbiddenException,
   ConflictException,
 } from '@nestjs/common';
-import { eq, and, isNull, isNotNull, inArray, or, sql, ilike, desc, asc } from 'drizzle-orm';
+import { eq, and, isNull, inArray, or, sql, ilike, desc, asc } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database, DbExecutor, DbTransaction } from '../../core/db';
 import { Logger } from 'nestjs-pino';
@@ -15,38 +15,57 @@ import { UpdateUserDto, UpdateUserPreferencesDto, UserRole, UserResponseDto } fr
 import { projects } from '../project/schema/project.schema';
 import { tasks } from '../task/schema/task.schema';
 import { teamMembers, teams } from '../team/schema/team.schema';
+import { WorkspaceMemberService, type WorkspaceUserRow } from '../workspace/workspace-member.service';
+import type { WorkspaceMember } from '../workspace/schema/workspace-member.schema';
+
+/**
+ * A user as seen from inside one workspace.
+ *
+ * `role` is their `workspace_members` role there (not the legacy `users.role`,
+ * which is global and meaningless once a user belongs to several workspaces),
+ * `tenantId` is the workspace being viewed, and `deletedAt` means "archived
+ * from this workspace" — removing a member no longer touches their account.
+ */
+export type WorkspaceScopedUser = Omit<User, 'role'> & { role: WorkspaceMember['role'] };
 
 /**
  * User Service
  * Handles all user-related business logic
- * All queries are tenant-scoped
+ * Member reads/writes are scoped by workspace membership, not `users.tenant_id`
  */
 @Injectable()
 export class UserService {
   constructor(
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     private readonly logger: Logger,
+    private readonly workspaceMemberService: WorkspaceMemberService,
   ) {}
 
+  /** Collapse a (user, membership) pair into the workspace's view of that user. */
+  private toWorkspaceScopedUser({ user, membership }: WorkspaceUserRow): WorkspaceScopedUser {
+    return {
+      ...user,
+      tenantId: membership.tenantId,
+      role: membership.role,
+      deletedAt: membership.status === 'removed' ? (membership.deletedAt ?? membership.updatedAt) : null,
+    };
+  }
+
   /**
-   * Get user by ID (tenant-scoped)
+   * Get user by ID, scoped to a workspace they hold a membership in
+   * (including an archived one, so restore can find them).
    */
-  async findById(userId: string, tenantId: string): Promise<User | null> {
+  async findById(userId: string, tenantId: string): Promise<WorkspaceScopedUser | null> {
     this.logger.log(`Finding user by ID: ${userId} in tenant: ${tenantId}`);
 
-    const [user] = await this.db
-      .select()
-      .from(users)
-      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId), isNull(users.deletedAt)))
-      .limit(1);
-
-    return user || null;
+    const row = await this.workspaceMemberService.getWorkspaceUser(userId, tenantId);
+    return row ? this.toWorkspaceScopedUser(row) : null;
   }
 
   /**
    * Get user by ID or throw NotFoundException
    */
-  async findByIdOrFail(userId: string, tenantId: string): Promise<User> {
+  async findByIdOrFail(userId: string, tenantId: string): Promise<WorkspaceScopedUser> {
     const user = await this.findById(userId, tenantId);
 
     if (!user) {
@@ -57,26 +76,24 @@ export class UserService {
   }
 
   /**
-   * Get all members in tenant
-   * Supports optional archive filters (deletedOnly, includeDeleted)
+   * Get all members of a workspace, by membership.
+   * Supports optional archive filters (deletedOnly, includeDeleted), where
+   * "archived" means removed from this workspace — not a deleted account.
    */
-  async findAll(tenantId: string, options?: { deletedOnly?: boolean; includeDeleted?: boolean }): Promise<User[]> {
+  async findAll(
+    tenantId: string,
+    options?: { deletedOnly?: boolean; includeDeleted?: boolean },
+  ): Promise<WorkspaceScopedUser[]> {
     this.logger.log(`Finding all users in tenant: ${tenantId}`);
 
-    const conditions = [eq(users.tenantId, tenantId)];
+    const statuses: WorkspaceMember['status'][] = options?.deletedOnly
+      ? ['removed']
+      : options?.includeDeleted
+        ? ['active', 'removed']
+        : ['active'];
 
-    if (options?.deletedOnly) {
-      conditions.push(isNotNull(users.deletedAt));
-    } else if (options?.includeDeleted) {
-      // No deletedAt filter — return both active and deleted
-    } else {
-      conditions.push(isNull(users.deletedAt));
-    }
-
-    return this.db
-      .select()
-      .from(users)
-      .where(and(...conditions));
+    const rows = await this.workspaceMemberService.listWorkspaceUsers(tenantId, statuses);
+    return rows.map((row) => this.toWorkspaceScopedUser(row));
   }
 
   /**
@@ -86,7 +103,7 @@ export class UserService {
     userId: string,
     tenantId: string,
   ): Promise<{
-    user: User;
+    user: WorkspaceScopedUser;
     preferences: UserPreferences | null;
   }> {
     this.logger.log(`Finding user with preferences: ${userId} in tenant: ${tenantId}`);
@@ -114,10 +131,10 @@ export class UserService {
     tenantId: string,
     updateDto: UpdateUserDto,
     currentUserRole: 'owner' | 'admin' | 'manager' | 'member',
-  ): Promise<User> {
+  ): Promise<WorkspaceScopedUser> {
     this.logger.log(`Updating user: ${userId} in tenant: ${tenantId}`);
 
-    // Verify user exists
+    // Verify the target holds a membership in this workspace
     await this.findByIdOrFail(userId, tenantId);
 
     // Check if trying to update role without proper permissions
@@ -125,45 +142,37 @@ export class UserService {
       throw new ForbiddenException('Only admins and owners can change user roles');
     }
 
-    const [updatedUser] = await this.db
-      .update(users)
-      .set({
-        ...updateDto,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)))
-      .returning();
+    // A role is held per workspace, so it is written to the membership; the rest
+    // of the profile is account-wide and keyed by user id alone.
+    const { role, ...profile } = updateDto;
 
-    if (!updatedUser) {
-      throw new BadRequestException('Failed to update user');
+    if (role) {
+      await this.workspaceMemberService.setRole(tenantId, userId, role);
+    }
+
+    if (Object.keys(profile).length > 0) {
+      const [updatedUser] = await this.db
+        .update(users)
+        .set({ ...profile, updatedAt: new Date() })
+        .where(eq(users.id, userId))
+        .returning();
+
+      if (!updatedUser) {
+        throw new BadRequestException('Failed to update user');
+      }
     }
 
     this.logger.log(`User updated successfully: ${userId}`);
-    return updatedUser;
+    return this.findByIdOrFail(userId, tenantId);
   }
 
   /**
    * Update last seen timestamp
    */
-  async updateLastSeen(userId: string, tenantId: string): Promise<void> {
+  async updateLastSeen(userId: string): Promise<void> {
     this.logger.log(`Updating last seen for user: ${userId}`);
 
-    await this.db
-      .update(users)
-      .set({ lastSeenAt: new Date() })
-      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)));
-  }
-
-  /**
-   * Update user avatar URL
-   */
-  async updateAvatar(userId: string, tenantId: string, avatarUrl: string): Promise<void> {
-    this.logger.log(`Updating avatar for user: ${userId}`);
-
-    await this.db
-      .update(users)
-      .set({ avatarUrl, updatedAt: new Date() })
-      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)));
+    await this.db.update(users).set({ lastSeenAt: new Date() }).where(eq(users.id, userId));
   }
 
   /**
@@ -268,51 +277,48 @@ export class UserService {
   }
 
   /**
-   * Soft delete user
-   * (Admin only - typically used for removing team members)
+   * Archive a member (admin only).
+   *
+   * Multi-workspace: this revokes their membership of *this* workspace only.
+   * Their account, and every other workspace they belong to, are untouched —
+   * deleting the `users` row here would lock a member out of their own
+   * workspace just because someone else removed them from theirs.
    */
   async softDelete(userId: string, tenantId: string): Promise<void> {
-    this.logger.log(`Soft deleting user: ${userId} in tenant: ${tenantId}`);
+    this.logger.log(`Removing user: ${userId} from tenant: ${tenantId}`);
 
-    await this.findByIdOrFail(userId, tenantId);
+    const member = await this.findByIdOrFail(userId, tenantId);
 
-    await this.db
-      .update(users)
-      .set({ deletedAt: new Date() })
-      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)));
+    if (member.role === 'owner') {
+      throw new ForbiddenException('The workspace owner cannot be removed');
+    }
 
-    this.logger.log(`User soft deleted: ${userId}`);
+    await this.workspaceMemberService.removeMember(tenantId, userId);
+
+    this.logger.log(`User removed from workspace: ${userId}`);
   }
 
   /**
-   * Restore a soft-deleted user
-   * Validates the user exists and is currently archived
+   * Restore an archived member — reactivates their membership of this
+   * workspace with their previous role intact.
    */
-  async restore(userId: string, tenantId: string): Promise<User> {
+  async restore(userId: string, tenantId: string): Promise<WorkspaceScopedUser> {
     this.logger.log(`Restoring user: ${userId} in tenant: ${tenantId}`);
 
-    const [user] = await this.db
-      .select()
-      .from(users)
-      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)))
-      .limit(1);
+    const member = await this.findById(userId, tenantId);
 
-    if (!user) {
+    if (!member) {
       throw new NotFoundException(`Member with ID ${userId} not found`);
     }
 
-    if (!user.deletedAt) {
+    if (!member.deletedAt) {
       throw new ConflictException('Member is already active');
     }
 
-    const [restoredUser] = await this.db
-      .update(users)
-      .set({ deletedAt: null, updatedAt: new Date() })
-      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)))
-      .returning();
+    await this.workspaceMemberService.restoreMember(tenantId, userId);
 
     this.logger.log(`User restored successfully: ${userId}`);
-    return restoredUser;
+    return this.findByIdOrFail(userId, tenantId);
   }
 
   /**
@@ -480,7 +486,7 @@ export class UserService {
   /**
    * Transform user to DTO with assignment counts (single user)
    */
-  async transformToDto(user: User): Promise<UserResponseDto> {
+  async transformToDto(user: WorkspaceScopedUser): Promise<UserResponseDto> {
     const [[projectCountResult], [taskCountResult], teamMembership] = await Promise.all([
       // Count projects where user is in assignees array or is lead
       this.db
@@ -547,7 +553,7 @@ export class UserService {
   /**
    * Transform multiple users to DTOs with assignment counts (batch optimized)
    */
-  async transformManyToDtos(users: User[]): Promise<UserResponseDto[]> {
+  async transformManyToDtos(users: WorkspaceScopedUser[]): Promise<UserResponseDto[]> {
     if (users.length === 0) {
       return [];
     }

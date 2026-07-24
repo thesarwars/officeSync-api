@@ -272,7 +272,7 @@ export class AuthService {
       if (user) {
         // Existing user: update last seen if tenant is assigned
         if (user.tenantId) {
-          await this.userService.updateLastSeen(user.id, user.tenantId);
+          await this.userService.updateLastSeen(user.id);
         }
         this.logger.log(`Existing user logged in: ${user.id} (${email})`);
       } else {

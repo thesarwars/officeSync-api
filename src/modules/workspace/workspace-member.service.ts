@@ -1,12 +1,19 @@
 import { Injectable, Inject, ConflictException, ForbiddenException } from '@nestjs/common';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Logger } from 'nestjs-pino';
 
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database, DbExecutor, DbTransaction } from '../../core/db';
 import { tenants } from '../tenant/schema/tenant.schema';
+import { users, type User } from '../user/schema/user.schema';
 import { workspaceMembers, type WorkspaceMember } from './schema/workspace-member.schema';
 import type { WorkspaceMembershipDto, WorkspaceRole } from './dto/workspace-member.dto';
+
+/** A user together with their membership row in one workspace. */
+export interface WorkspaceUserRow {
+  user: User;
+  membership: WorkspaceMember;
+}
 
 /**
  * WorkspaceMemberService
@@ -35,6 +42,65 @@ export class WorkspaceMemberService {
       .from(workspaceMembers)
       .innerJoin(tenants, eq(workspaceMembers.tenantId, tenants.id))
       .where(and(eq(workspaceMembers.userId, userId), isNull(workspaceMembers.deletedAt)));
+  }
+
+  /**
+   * The member directory of one workspace: every user holding a membership in
+   * one of `statuses`, paired with that membership. Membership — not the legacy
+   * `users.tenant_id` — decides who belongs to a workspace, so a user invited
+   * from another workspace shows up here even though their `users` row still
+   * points at the workspace they originally signed up in (STORY-012).
+   *
+   * Accounts deleted outright (`users.deleted_at`) are excluded everywhere.
+   */
+  async listWorkspaceUsers(tenantId: string, statuses: WorkspaceMember['status'][]): Promise<WorkspaceUserRow[]> {
+    return this.db
+      .select({ user: users, membership: workspaceMembers })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(
+        and(
+          eq(workspaceMembers.tenantId, tenantId),
+          inArray(workspaceMembers.status, statuses),
+          isNull(users.deletedAt),
+        ),
+      );
+  }
+
+  /**
+   * One user as seen from inside a workspace, or null when they have never held
+   * a membership there. Removed memberships are returned (the caller decides
+   * whether that counts) so archive/restore can find them.
+   */
+  async getWorkspaceUser(userId: string, tenantId: string): Promise<WorkspaceUserRow | null> {
+    const [row] = await this.db
+      .select({ user: users, membership: workspaceMembers })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.tenantId, tenantId), isNull(users.deletedAt)))
+      .limit(1);
+
+    return row ?? null;
+  }
+
+  /** Change a member's role inside one workspace, leaving other workspaces alone. */
+  async setRole(tenantId: string, userId: string, role: WorkspaceRole, tx?: DbTransaction): Promise<void> {
+    const executor: DbExecutor = tx ?? this.db;
+    await executor
+      .update(workspaceMembers)
+      .set({ role, updatedAt: new Date() })
+      .where(and(eq(workspaceMembers.tenantId, tenantId), eq(workspaceMembers.userId, userId)));
+    this.logger.log(`Set role ${role} for user ${userId} in tenant ${tenantId}`);
+  }
+
+  /** Undo {@link removeMember}: the membership becomes active again, role intact. */
+  async restoreMember(tenantId: string, userId: string, tx?: DbTransaction): Promise<void> {
+    const executor: DbExecutor = tx ?? this.db;
+    await executor
+      .update(workspaceMembers)
+      .set({ status: 'active', deletedAt: null, updatedAt: new Date() })
+      .where(and(eq(workspaceMembers.tenantId, tenantId), eq(workspaceMembers.userId, userId)));
+    this.logger.log(`Restored workspace membership for user ${userId} in tenant ${tenantId}`);
   }
 
   /** How many active workspaces this user owns — used to enforce the one-owned cap. */
