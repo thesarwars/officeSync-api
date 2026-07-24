@@ -1,21 +1,29 @@
-import { Global, Module } from '@nestjs/common';
+import { forwardRef, Global, Module } from '@nestjs/common';
 
 import { DatabaseModule } from '../../core/db';
+import { AuthModule } from '../auth/auth.module';
+import { MailerModule } from '../mailer/mailer.module';
+import { UserModule } from '../user/user.module';
 import { GuestAccessService } from './guest-access.service';
 import { GuestScopeResolver } from './guest-scope-resolver.service';
+import { GuestAuthService } from './guest-auth.service';
+import { GuestAuthController } from './guest-auth.controller';
 
 /**
  * Guest Module (EPIC-02)
  *
- * Owns `guest_project_access` (and, from STORY-014, `guest_auth_tokens`). Global
- * so the cross-cutting guest scope guard (STORY-015) and the invite/auth
- * provisioning paths can inject `GuestAccessService` without importing this
- * module. Guest auth routes and the entitlement seam are added by later stories.
+ * Owns `guest_project_access` and `guest_auth_tokens`. Global so the
+ * cross-cutting guest scope guard (STORY-015) and the invite/websocket
+ * provisioning paths can inject GuestAccessService/GuestScopeResolver without
+ * importing this module. The passwordless auth (STORY-014) needs AuthService,
+ * the mailer, and UserService — `forwardRef(AuthModule)` guards against the
+ * import cycle a @Global module can create.
  */
 @Global()
 @Module({
-  imports: [DatabaseModule],
-  providers: [GuestAccessService, GuestScopeResolver],
+  imports: [DatabaseModule, forwardRef(() => AuthModule), MailerModule, UserModule],
+  controllers: [GuestAuthController],
+  providers: [GuestAccessService, GuestScopeResolver, GuestAuthService],
   exports: [GuestAccessService, GuestScopeResolver],
 })
 export class GuestModule {}

@@ -63,6 +63,39 @@ export class MailerService {
   }
 
   /**
+   * Send a passwordless magic-link sign-in email to a guest (EPIC-02, STORY-014).
+   * The raw token is embedded in the link and never persisted (only its hash is).
+   */
+  async sendGuestMagicLinkEmail(email: string, rawToken: string, expiresAt: Date): Promise<void> {
+    const magicLinkUrl = `${this.clientUrl}/guest/${rawToken}`;
+
+    this.logger.log(`Sending guest magic-link email to ${email}`);
+
+    try {
+      await this.nestMailerService.sendMail({
+        to: email,
+        subject: 'Your OfficeSync sign-in link',
+        template: 'guest-magic-link',
+        context: {
+          magicLinkUrl,
+          expiresAt: expiresAt.toLocaleString('en-US', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+          }),
+        },
+      });
+
+      this.logger.log(`Guest magic-link email sent successfully to ${email}`);
+    } catch (error) {
+      this.logger.error(`Failed to send guest magic-link email to ${email}`, error);
+      throw error;
+    }
+  }
+
+  /**
    * Format role for display in email
    */
   private formatRole(role: string): string {
