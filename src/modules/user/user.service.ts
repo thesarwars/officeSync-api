@@ -485,6 +485,36 @@ export class UserService {
     return newUser;
   }
 
+  /**
+   * Find a user by email, or create a passwordless (guest) account for it
+   * (EPIC-02, STORY-016). New guests have `ms_user_id` null and a legacy
+   * `users.role` of 'member' — their guest-ness lives in workspace_members.
+   * An existing user (e.g. a member of another workspace) is reused, so a guest
+   * invite never creates a duplicate account.
+   */
+  async findOrCreateGuestByEmail(email: string, tx?: DbTransaction): Promise<User> {
+    const executor: DbExecutor = tx ?? this.db;
+
+    const [existing] = await executor
+      .select()
+      .from(users)
+      .where(and(eq(users.email, email), isNull(users.deletedAt)))
+      .limit(1);
+    if (existing) return existing;
+
+    const displayName = email.split('@')[0];
+    const [created] = await executor
+      .insert(users)
+      .values({ email, displayName, msUserId: null, tenantId: null, role: 'member' })
+      .returning();
+
+    if (!created) {
+      throw new BadRequestException('Failed to create guest user');
+    }
+    this.logger.log(`Created guest user ${created.id} for ${email}`);
+    return created;
+  }
+
   // ==================== TRANSFORMATION METHODS ====================
 
   /**

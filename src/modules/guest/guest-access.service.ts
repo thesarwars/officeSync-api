@@ -4,7 +4,19 @@ import { Logger } from 'nestjs-pino';
 
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database, DbExecutor, DbTransaction } from '../../core/db';
+import { users } from '../user/schema/user.schema';
+import { projects } from '../project/schema/project.schema';
 import { guestProjectAccess, type GuestProjectAccess } from './schema/guest.schema';
+
+/** One guest in a workspace, flattened for the admin directory. */
+export interface GuestDirectoryRow {
+  userId: string;
+  email: string;
+  displayName: string;
+  projectId: string;
+  projectName: string;
+  grantedAt: Date;
+}
 
 /**
  * GuestAccessService
@@ -106,6 +118,29 @@ export class GuestAccessService {
       )
       .limit(1);
     return !!row;
+  }
+
+  /**
+   * The guest directory for a workspace: every active grant with its guest and
+   * project, optionally narrowed to one project. The admin Guests pages read this.
+   */
+  async listGuestsForTenant(tenantId: string, projectId?: string): Promise<GuestDirectoryRow[]> {
+    const conditions = [eq(guestProjectAccess.tenantId, tenantId), isNull(guestProjectAccess.deletedAt)];
+    if (projectId) conditions.push(eq(guestProjectAccess.projectId, projectId));
+
+    return this.db
+      .select({
+        userId: guestProjectAccess.userId,
+        email: users.email,
+        displayName: users.displayName,
+        projectId: guestProjectAccess.projectId,
+        projectName: projects.name,
+        grantedAt: guestProjectAccess.createdAt,
+      })
+      .from(guestProjectAccess)
+      .innerJoin(users, eq(users.id, guestProjectAccess.userId))
+      .innerJoin(projects, eq(projects.id, guestProjectAccess.projectId))
+      .where(and(...conditions));
   }
 
   /** Which of the given project ids the guest may access — used to filter list reads. */

@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, pgEnum, integer } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, pgEnum, integer, boolean } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { tenants } from '../../tenant/schema/tenant.schema';
 import { teams, teamMemberRoleEnum } from '../../team/schema/team.schema';
@@ -26,6 +26,11 @@ export const invites = pgTable('invites', {
     .notNull()
     .references(() => users.id),
   token: text('token').notNull().unique(),
+  // Guest invites (EPIC-02): an audit record of a read-only, project-scoped guest
+  // invite. Provisioning (workspace_members guest + guest_project_access) happens
+  // at invite time; these columns record what was granted.
+  isGuest: boolean('is_guest').notNull().default(false),
+  projectIds: uuid('project_ids').array(),
   status: inviteStatusEnum('status').notNull().default('pending'),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   emailSentCount: integer('email_sent_count').notNull().default(0),

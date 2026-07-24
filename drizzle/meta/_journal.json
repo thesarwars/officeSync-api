@@ -169,6 +169,13 @@
       "when": 1784867706129,
       "tag": "0023_parched_wild_child",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1784869770467,
+      "tag": "0024_chubby_vengeance",
+      "breakpoints": true
     }
   ]
 }

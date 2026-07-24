@@ -96,6 +96,30 @@ export class MailerService {
   }
 
   /**
+   * Notify a newly-provisioned guest that they can sign in (EPIC-02, STORY-016).
+   * Points at the passwordless sign-in page — the guest requests their own
+   * magic link there, so no token is emailed unsolicited.
+   */
+  async sendGuestInviteEmail(email: string, inviterName: string, tenantName: string): Promise<void> {
+    const signInUrl = `${this.clientUrl}/guest`;
+
+    this.logger.log(`Sending guest invite email to ${email}`);
+
+    try {
+      await this.nestMailerService.sendMail({
+        to: email,
+        subject: `You've been added as a guest on ${tenantName}`,
+        template: 'guest-invite',
+        context: { inviterName, tenantName, signInUrl },
+      });
+      this.logger.log(`Guest invite email sent successfully to ${email}`);
+    } catch (error) {
+      this.logger.error(`Failed to send guest invite email to ${email}`, error);
+      throw error;
+    }
+  }
+
+  /**
    * Format role for display in email
    */
   private formatRole(role: string): string {

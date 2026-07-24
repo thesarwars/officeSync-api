@@ -19,6 +19,10 @@ import { MailerService } from '../mailer/mailer.service';
 import { TenantService } from '../tenant/tenant.service';
 import { TeamService } from '../team/team.service';
 import { WorkspaceMemberService } from '../workspace/workspace-member.service';
+import { UserService } from '../user/user.service';
+import { GuestAccessService } from '../guest/guest-access.service';
+import { GuestEntitlementPort } from '../guest/guest-entitlement.port';
+import { projects } from '../project/schema/project.schema';
 import { TeamMemberRole } from '../team/dto/team.dto';
 import { InviteStatus, INVITE_CONFIG, RESENDABLE_STATUSES } from './invite.constants';
 
@@ -35,6 +39,9 @@ export class InviteService {
     private readonly tenantService: TenantService,
     private readonly teamService: TeamService,
     private readonly workspaceMemberService: WorkspaceMemberService,
+    private readonly userService: UserService,
+    private readonly guestAccessService: GuestAccessService,
+    private readonly guestEntitlement: GuestEntitlementPort,
   ) {}
 
   /**
@@ -42,6 +49,11 @@ export class InviteService {
    */
   async create(tenantId: string, inviterId: string, createDto: CreateInviteDto): Promise<Invite> {
     this.logger.log(`Creating invite for ${createDto.email} in tenant: ${tenantId}`);
+
+    // Guest invites take a different path: read-only, project-scoped, passwordless.
+    if (createDto.role === 'guest') {
+      return this.createGuestInvite(tenantId, inviterId, createDto);
+    }
 
     // Check if user with this email already exists in the system
     const [existingUser] = await this.db
@@ -155,6 +167,96 @@ export class InviteService {
       return updatedInvite;
     }
 
+    return invite;
+  }
+
+  /**
+   * Create a guest invite (EPIC-02, STORY-016).
+   *
+   * A guest is read-only and project-scoped, and signs in passwordlessly
+   * (STORY-014) — so there is no OAuth "accept" step. We provision the guest
+   * immediately in one transaction (find-or-create the user, an active
+   * `guest` membership, one `guest_project_access` grant per project), record
+   * the invite for audit, and email a sign-in link. An existing account is
+   * reused, so no duplicate user is created.
+   */
+  private async createGuestInvite(tenantId: string, inviterId: string, createDto: CreateInviteDto): Promise<Invite> {
+    const projectIds = [...new Set(createDto.projectIds ?? [])];
+    if (projectIds.length === 0) {
+      throw new BadRequestException('A guest invite must include at least one project');
+    }
+
+    // Every project must belong to this workspace (never trust client ids for scoping).
+    const owned = await this.db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.tenantId, tenantId), inArray(projects.id, projectIds), isNull(projects.deletedAt)));
+    if (owned.length !== projectIds.length) {
+      throw new BadRequestException('One or more projects do not belong to this workspace');
+    }
+
+    // Plan gate (EPIC-03 fills this seam; allow-all today).
+    for (const projectId of projectIds) {
+      await this.guestEntitlement.assertCanInviteGuest(tenantId, projectId);
+    }
+
+    // If the email already belongs to an active member of THIS workspace, don't
+    // downgrade them into a guest. (An existing account with no membership here,
+    // or a member of another workspace, is fine — they gain a guest membership.)
+    const [existingUser] = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.email, createDto.email), isNull(users.deletedAt)))
+      .limit(1);
+    if (existingUser) {
+      const membership = await this.workspaceMemberService.getMembership(existingUser.id, tenantId);
+      if (membership && membership.status === 'active') {
+        throw new ConflictException('This user is already a member of this workspace');
+      }
+    }
+
+    const invite = await this.db.transaction(async (tx) => {
+      const user = await this.userService.findOrCreateGuestByEmail(createDto.email, tx);
+      await this.workspaceMemberService.addMember(tenantId, user.id, 'guest', inviterId, tx);
+      for (const projectId of projectIds) {
+        await this.guestAccessService.grant(tenantId, user.id, projectId, inviterId, tx);
+      }
+      await this.userService.setLastActiveWorkspace(user.id, tenantId, tx);
+
+      const [row] = await tx
+        .insert(invites)
+        .values({
+          tenantId,
+          email: createDto.email,
+          tenantRole: UserRole.MEMBER, // legacy column; guest-ness is the membership role
+          inviterId,
+          token: this.generateToken(),
+          expiresAt: new Date(Date.now() + INVITE_CONFIG.EXPIRATION_DAYS * 24 * 60 * 60 * 1000),
+          status: InviteStatus.ACCEPTED, // provisioned immediately; nothing left to accept via OAuth
+          isGuest: true,
+          projectIds,
+        })
+        .returning();
+      return row;
+    });
+
+    // Point the guest at the passwordless sign-in page. Best-effort — the guest
+    // exists regardless of whether the email is delivered.
+    try {
+      const tenant = await this.tenantService.get(tenantId);
+      const [inviter] = await this.db.select().from(users).where(eq(users.id, inviterId)).limit(1);
+      await this.mailerService.sendGuestInviteEmail(
+        createDto.email,
+        inviter?.displayName || 'A team member',
+        tenant.name,
+      );
+    } catch (error) {
+      this.logger.error(`Failed to send guest invite email to ${createDto.email}`, error);
+    }
+
+    this.logger.log(
+      `Provisioned guest ${createDto.email} in tenant ${tenantId} across ${projectIds.length} project(s)`,
+    );
     return invite;
   }
 
