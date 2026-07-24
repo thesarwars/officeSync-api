@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 
 import { DatabaseModule } from '../../core/db';
 import { GuestAccessService } from './guest-access.service';
+import { GuestScopeResolver } from './guest-scope-resolver.service';
 
 /**
  * Guest Module (EPIC-02)
@@ -14,7 +15,7 @@ import { GuestAccessService } from './guest-access.service';
 @Global()
 @Module({
   imports: [DatabaseModule],
-  providers: [GuestAccessService],
-  exports: [GuestAccessService],
+  providers: [GuestAccessService, GuestScopeResolver],
+  exports: [GuestAccessService, GuestScopeResolver],
 })
 export class GuestModule {}

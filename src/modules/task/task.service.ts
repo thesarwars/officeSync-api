@@ -75,6 +75,12 @@ interface QueryParams {
   sortOrder?: 'asc' | 'desc';
   deletedOnly?: boolean;
   includeDeleted?: boolean;
+  /**
+   * Guest scoping (EPIC-02): the project ids the caller may see. Set ONLY for a
+   * guest (by GuestScopeGuard). `undefined` = no restriction; empty array = a
+   * guest with no grants sees nothing (list fails safe rather than open).
+   */
+  allowedProjectIds?: string[];
 }
 
 /**
@@ -321,7 +327,17 @@ export class TaskService {
   async findAll(tenantId: string, projectId?: string, queryParams?: QueryParams): Promise<TaskResponseDto[]> {
     this.logger.log(`Finding all tasks for tenant: ${tenantId}`);
 
+    // Guest scoping: an empty allow-set means "see nothing" — short-circuit so the
+    // task list can never fail open when a guest holds no grants.
+    if (queryParams?.allowedProjectIds !== undefined && queryParams.allowedProjectIds.length === 0) {
+      return [];
+    }
+
     const conditions = [eq(tasks.tenantId, tenantId)];
+
+    if (queryParams?.allowedProjectIds !== undefined) {
+      conditions.push(inArray(tasks.projectId, queryParams.allowedProjectIds));
+    }
 
     // Apply archive filters
     if (queryParams?.deletedOnly) {

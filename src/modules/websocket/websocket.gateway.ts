@@ -18,6 +18,8 @@ import { WsAuthMiddleware } from './middleware/ws-auth.middleware';
 import { PresenceService } from './services/presence.service';
 import { RoomService } from './services/room.service';
 import { PresenceStatus, PresenceEventDto } from './dto/websocket-event.dto';
+import { GuestAccessService } from '../guest/guest-access.service';
+import { GuestScopeResolver } from '../guest/guest-scope-resolver.service';
 
 /**
  * WebSocket Gateway
@@ -43,7 +45,22 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
     private readonly configService: ConfigService,
     private readonly presenceService: PresenceService,
     private readonly roomService: RoomService,
+    private readonly guestAccess: GuestAccessService,
+    private readonly guestScopeResolver: GuestScopeResolver,
   ) {}
+
+  /**
+   * Guests may only subscribe to a project realtime room they hold access to.
+   * The HTTP GuestScopeGuard never runs for WebSocket messages, so the same
+   * project-scope rule is enforced here — checked live against guest_project_access
+   * so a revoked grant takes effect immediately, not at token expiry. Returns true
+   * for every non-guest role (broader gateway authz is out of this story's scope).
+   */
+  private async guestMayAccessProject(user: { id: string; tenantId: string; role?: string }, projectId?: string) {
+    if (user.role !== 'guest') return true;
+    if (!projectId) return false;
+    return this.guestAccess.canAccessProject(user.id, user.tenantId, projectId);
+  }
 
   /**
    * Initialize WebSocket gateway with Redis adapter
@@ -186,6 +203,10 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
       return { error: 'Unauthorized' };
     }
 
+    if (!(await this.guestMayAccessProject(user, data.projectId))) {
+      return { error: 'Forbidden' };
+    }
+
     await this.roomService.joinProjectRoom(client, data.projectId);
     return { status: 'subscribed', projectId: data.projectId };
   }
@@ -207,6 +228,13 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
     const user = client.data.user;
     if (!user) {
       return { error: 'Unauthorized' };
+    }
+
+    if (user.role === 'guest') {
+      const projectId = await this.guestScopeResolver.projectIdForTask(data.taskId, user.tenantId);
+      if (!(await this.guestMayAccessProject(user, projectId ?? undefined))) {
+        return { error: 'Forbidden' };
+      }
     }
 
     await this.roomService.joinTaskRoom(client, data.taskId);

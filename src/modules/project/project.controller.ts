@@ -24,7 +24,14 @@ import {
 } from './dto/project.dto';
 import { ProjectLabelToggleResponseDto } from './dto/label-toggle.dto';
 import { ProjectLabelToggleService } from './services/project-label-toggle.service';
-import { CurrentTenant, CurrentUser, Roles, type JwtPayload } from '../../common/decorators';
+import {
+  CurrentTenant,
+  CurrentUser,
+  Roles,
+  GuestReadable,
+  GuestProjectIds,
+  type JwtPayload,
+} from '../../common/decorators';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { ContentService } from '../content/content.service';
 import {
@@ -135,8 +142,10 @@ export class ProjectController {
     description: 'Projects retrieved successfully',
     type: [ProjectResponseDto],
   })
+  @GuestReadable({ scope: 'projectList' })
   async findAll(
     @CurrentTenant() tenantId: string,
+    @GuestProjectIds() guestProjectIds?: string[],
     @Query('search') search?: string,
     @Query('statusId') statusId?: string,
     @Query('priority') priority?: string,
@@ -157,6 +166,8 @@ export class ProjectController {
       sortOrder,
       deletedOnly: deletedOnly === 'true',
       includeDeleted: includeDeleted === 'true',
+      // Set only for guests (by GuestScopeGuard); restricts the list to their project set.
+      allowedProjectIds: guestProjectIds,
     });
   }
 
@@ -175,6 +186,7 @@ export class ProjectController {
     type: ProjectResponseDto,
   })
   @ApiResponse({ status: 404, description: 'Project not found' })
+  @GuestReadable({ scope: 'project' })
   async findOne(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -278,6 +290,7 @@ export class ProjectController {
     type: [ProjectLabelToggleResponseDto],
   })
   @ApiResponse({ status: 404, description: 'Project not found' })
+  @GuestReadable({ scope: 'project' })
   async getActiveLabels(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -336,6 +349,7 @@ export class ProjectController {
     type: TimelineResponseDto,
   })
   @ApiResponse({ status: 404, description: 'Project not found' })
+  @GuestReadable({ scope: 'project' })
   async getTimeline(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -364,6 +378,7 @@ export class ProjectController {
     type: ActivityPageResponseDto,
   })
   @ApiResponse({ status: 404, description: 'Project not found' })
+  @GuestReadable({ scope: 'project' })
   async getActivities(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -466,6 +481,7 @@ export class ProjectController {
     description: 'Comments retrieved successfully',
     type: [CommentResponseDto],
   })
+  @GuestReadable({ scope: 'project' })
   async getComments(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -555,6 +571,7 @@ export class ProjectController {
     description: 'Notes retrieved successfully',
     type: [NoteResponseDto],
   })
+  @GuestReadable({ scope: 'project' })
   async getNotes(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -641,6 +658,7 @@ export class ProjectController {
     description: 'Files retrieved successfully',
     type: [ContentFileResponseDto],
   })
+  @GuestReadable({ scope: 'project' })
   async getFiles(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -666,6 +684,7 @@ export class ProjectController {
     description: 'Updates retrieved successfully',
     type: [ProjectUpdateResponseDto],
   })
+  @GuestReadable({ scope: 'project' })
   async getUpdates(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -755,6 +774,7 @@ export class ProjectController {
     description: 'Gantt data retrieved successfully',
     type: GanttChartResponseDto,
   })
+  @GuestReadable({ scope: 'project' })
   async getGanttData(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,

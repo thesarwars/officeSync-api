@@ -27,6 +27,7 @@ import { FileAccessGuard } from './guards/file-access.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
 import { JwtPayload } from '../../common/interfaces/jwt-payload.interface';
+import { GuestReadable } from '../../common/decorators';
 
 @ApiTags('Files')
 @ApiBearerAuth()
@@ -112,6 +113,7 @@ export class FileController {
   @ApiResponse({ status: 200, description: 'File retrieved successfully', type: FileResponseDto })
   @ApiResponse({ status: 404, description: 'File not found' })
   @UseGuards(FileAccessGuard)
+  @GuestReadable({ scope: 'file' })
   async getFile(@Param('id') id: string, @Req() req: any): Promise<FileResponseDto> {
     const tenantId: string = req.tenantId;
     return this.service.getFile(id, tenantId);
@@ -122,6 +124,7 @@ export class FileController {
   @ApiResponse({ status: 200, description: 'File download initiated' })
   @ApiResponse({ status: 404, description: 'File not found' })
   @UseGuards(FileAccessGuard)
+  @GuestReadable({ scope: 'file' })
   async downloadFile(@Param('id') id: string, @Req() req: any, @Res() res: Response): Promise<void> {
     const tenantId: string = req.tenantId;
     const { stream, file } = await this.service.downloadFile(id, tenantId);
@@ -140,6 +143,7 @@ export class FileController {
   @ApiResponse({ status: 200, description: 'File view initiated' })
   @ApiResponse({ status: 404, description: 'File not found' })
   @UseGuards(FileAccessGuard)
+  @GuestReadable({ scope: 'file' })
   async viewFile(@Param('id') id: string, @Req() req: any, @Res() res: Response): Promise<void> {
     const tenantId: string = req.tenantId;
     const { stream, file } = await this.service.downloadFile(id, tenantId);
