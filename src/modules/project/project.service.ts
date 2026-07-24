@@ -40,6 +40,7 @@ import { NotificationType } from '../notification/enums/notification-type.enum';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import { LIST_SAFETY_CEILING } from '../../common/constants/list-limits';
 import { WorkspaceMemberService } from '../workspace/workspace-member.service';
+import { EntitlementsService } from '../billing/entitlements.service';
 
 interface QueryParams {
   search?: string;
@@ -76,6 +77,7 @@ export class ProjectService {
     private readonly notificationService: NotificationService,
     @Inject(forwardRef(() => AppWebSocketGateway)) private readonly wsGateway: AppWebSocketGateway,
     private readonly workspaceMemberService: WorkspaceMemberService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   /**
@@ -92,6 +94,9 @@ export class ProjectService {
     tx?: DbTransaction,
   ): Promise<ProjectResponseDto> {
     this.logger.log(`Creating project for tenant: ${tenantId}`);
+
+    // Plan limit (EPIC-03): block a new project when the workspace is at its cap.
+    await this.entitlements.assertCanCreate(tenantId, 'project');
 
     // Validate assignees and lead are not archived
     await this.validateAssigneesNotArchived(tenantId, createDto.assignees, createDto.leadId);
@@ -757,6 +762,10 @@ export class ProjectService {
     if (!project.deletedAt) {
       throw new ConflictException('Project is already active');
     }
+
+    // Restoring reactivates a row the usage count didn't see (deletedAt filter),
+    // so it must also respect the plan cap — else archive+restore bypasses it.
+    await this.entitlements.assertCanCreate(tenantId, 'project');
 
     const [restoredProject] = await this.db
       .update(projects)

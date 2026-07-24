@@ -1,4 +1,5 @@
 import { Injectable, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
+import { EntitlementsService } from '../billing/entitlements.service';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { Logger } from 'nestjs-pino';
@@ -28,6 +29,7 @@ export class ReminderService {
     private tokenService: TokenService,
     private logger: Logger,
     @InjectQueue(QUEUE_NAMES.REMINDERS) private reminderQueue: Queue,
+    private entitlements: EntitlementsService,
   ) {}
 
   /**
@@ -39,6 +41,9 @@ export class ReminderService {
     dto: CreateFollowUpReminderDto,
     conversationId?: string,
   ): Promise<ReminderDto> {
+    // Feature gate (EPIC-03): follow-up reminders are a paid feature.
+    await this.entitlements.assertFeature(tenantId, 'followUpReminders');
+
     const triggerAt = this.parseReminderString(dto.reminderAfter);
 
     const [reminder] = await this.db
@@ -101,6 +106,9 @@ export class ReminderService {
     note?: string,
     conversationId?: string,
   ): Promise<ReminderDto> {
+    // Feature gate (EPIC-03): follow-up reminders are a paid feature.
+    await this.entitlements.assertFeature(tenantId, 'followUpReminders');
+
     const triggerAt = this.parseReminderString(reminderAfter);
 
     const [reminder] = await this.db

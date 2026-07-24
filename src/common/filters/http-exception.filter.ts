@@ -18,6 +18,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let error = 'Internal server error';
     let message = 'Internal server error';
+    let code: string | undefined;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -42,6 +43,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
         } else {
           error = this.mapStatusToError(status);
         }
+
+        // Machine-readable code (e.g. entitlement errors: LIMIT_PROJECTS) so the
+        // client can map a blocked action to the right upgrade message.
+        if (typeof responseObj.code === 'string') {
+          code = responseObj.code;
+        }
       } else {
         error = this.mapStatusToError(status);
         message = this.mapStatusToError(status);
@@ -57,6 +64,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       message,
       error,
       statusCode: status,
+      ...(code ? { code } : {}),
       timestamp: new Date().toISOString(),
       path: request.url,
     };

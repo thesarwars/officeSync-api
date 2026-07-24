@@ -1,14 +1,28 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { BillingService } from './billing.service';
+import { EntitlementsService } from './entitlements.service';
+import { EntitlementsGuestAdapter } from './entitlements-guest.adapter';
+import { GuestEntitlementPort } from '../guest/guest-entitlement.port';
 import { DatabaseModule } from '../../core/db';
 
 /**
  * Billing Module
- * Handles subscription and billing logic
+ *
+ * Owns subscriptions/plans and the EntitlementsService (EPIC-03), the single
+ * authority for per-workspace limits. Global so every limit-bound create path
+ * (project/task/user/guest/storage) and feature gate can inject it without
+ * importing this module. Also rebinds the EPIC-02 GuestEntitlementPort to the
+ * real entitlements-backed adapter (overriding the allow-all default).
  */
+@Global()
 @Module({
   imports: [DatabaseModule],
-  providers: [BillingService],
-  exports: [BillingService],
+  providers: [
+    BillingService,
+    EntitlementsService,
+    EntitlementsGuestAdapter,
+    { provide: GuestEntitlementPort, useClass: EntitlementsGuestAdapter },
+  ],
+  exports: [BillingService, EntitlementsService, GuestEntitlementPort],
 })
 export class BillingModule {}

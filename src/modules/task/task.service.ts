@@ -44,6 +44,7 @@ import { taskLabelToggles } from '../settings/schema/toggles.schema';
 import { TimelineLoggerService } from '../project/timeline-logger.service';
 import { LIST_SAFETY_CEILING } from '../../common/constants/list-limits';
 import { WorkspaceMemberService } from '../workspace/workspace-member.service';
+import { EntitlementsService } from '../billing/entitlements.service';
 
 /**
  * Advisory-lock namespace for task-sequence allocation, so these locks cannot
@@ -103,6 +104,7 @@ export class TaskService {
     private readonly notificationService: NotificationService,
     @Inject(forwardRef(() => AppWebSocketGateway)) private readonly wsGateway: AppWebSocketGateway,
     private readonly workspaceMemberService: WorkspaceMemberService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   /**
@@ -122,6 +124,9 @@ export class TaskService {
     tx?: DbTransaction,
   ): Promise<TaskResponseDto> {
     this.logger.log(`Creating task for tenant: ${tenantId}`);
+
+    // Plan limit (EPIC-03): block a new task when the workspace is at its cap.
+    await this.entitlements.assertCanCreate(tenantId, 'task');
 
     // Validate assignees are not archived
     await this.validateAssigneesNotArchived(tenantId, createDto.assignees);
@@ -905,6 +910,10 @@ export class TaskService {
     if (!task.deletedAt) {
       throw new ConflictException('Task is already active');
     }
+
+    // Restoring reactivates a row the usage count didn't see, so it must respect
+    // the plan cap too — else archive+restore bypasses it (EPIC-03).
+    await this.entitlements.assertCanCreate(tenantId, 'task');
 
     // Validate parent task is active (if task has a parent)
     if (task.parentTaskId) {

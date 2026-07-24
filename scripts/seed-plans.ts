@@ -5,6 +5,7 @@ import 'dotenv/config';
 import { createDrizzleClient } from '../src/config/database.config';
 import type { Database } from '../src/core/db';
 import { plans, type PlanLimits } from '../src/modules/billing/schema/billing.schema';
+import { FREE_LIMITS } from '../src/modules/billing/plan-limits.constants';
 
 /**
  * STORY-018 seed: the four subscription tiers, source of truth for entitlements.
@@ -31,19 +32,8 @@ export const PLAN_SEEDS: PlanSeed[] = [
     name: 'Free',
     priceAmount: 0,
     priceAmountYearly: 0,
-    limits: {
-      maxUsers: 3,
-      maxProjects: 1,
-      maxTasks: 50,
-      maxGuestsPerProject: 0,
-      storageBytes: 1 * GB,
-      historyDays: 90,
-      ganttEnabled: true, // limited to the single allowed project by maxProjects
-      advancedSearch: false,
-      followUpReminders: false,
-      emailSignature: false,
-      guestsEnabled: false,
-    },
+    // Shared with the entitlements Free-fallback so the two never drift.
+    limits: FREE_LIMITS,
   },
   {
     code: 'pro',

@@ -32,6 +32,7 @@ import { projectUpdateTypes } from '../settings/schema/settings.schema';
 import { TimelineLoggerService } from '../project/timeline-logger.service';
 import { projects } from '../project/schema/project.schema';
 import { tasks } from '../task/schema/task.schema';
+import { EntitlementsService } from '../billing/entitlements.service';
 
 /**
  * Content Service
@@ -43,6 +44,7 @@ export class ContentService {
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     @Inject(forwardRef(() => TimelineLoggerService))
     private readonly timelineLogger: TimelineLoggerService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   /**
@@ -360,6 +362,9 @@ export class ContentService {
     chatId: string | null,
     uploadDto: UploadFileDto,
   ): Promise<ContentFileResponseDto> {
+    // Plan storage limit (EPIC-03) — this is the second files-insert path.
+    await this.entitlements.assertStorageAvailable(tenantId, uploadDto.sizeBytes);
+
     const [file] = await this.db
       .insert(files)
       .values({
