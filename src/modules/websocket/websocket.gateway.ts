@@ -95,23 +95,32 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
 
       this.logger.log(`Client connected: ${client.id} (User: ${user.id}, Tenant: ${user.tenantId})`);
 
-      // Join user-specific and tenant-wide rooms
+      // Guests are project-scoped and must not receive workspace-wide presence /
+      // broadcasts, so they do not join the tenant room and are not published as
+      // present. They still join their user room and subscribe to granted
+      // project/task rooms (scope-checked in the subscribe handlers).
+      const isGuest = user.role === 'guest';
+
+      // Join user-specific room; tenant-wide room only for non-guests.
       await this.roomService.joinUserRoom(client, user.id);
-      await this.roomService.joinTenantRoom(client, user.tenantId);
+      if (!isGuest) {
+        await this.roomService.joinTenantRoom(client, user.tenantId);
+      }
 
-      // Mark user as online
-      await this.presenceService.setOnline(user.id, user.tenantId, client.id);
+      if (!isGuest) {
+        // Mark user as online and broadcast presence to the workspace.
+        await this.presenceService.setOnline(user.id, user.tenantId, client.id);
 
-      // Broadcast presence update to tenant
-      const presenceEvent: PresenceEventDto = {
-        userId: user.id,
-        status: PresenceStatus.ONLINE,
-        lastSeen: new Date().toISOString(),
-        displayName: user.displayName,
-        avatarUrl: user.avatarUrl,
-      };
+        const presenceEvent: PresenceEventDto = {
+          userId: user.id,
+          status: PresenceStatus.ONLINE,
+          lastSeen: new Date().toISOString(),
+          displayName: user.displayName,
+          avatarUrl: user.avatarUrl,
+        };
 
-      this.server.to(`tenant:${user.tenantId}`).emit('presence:online', presenceEvent);
+        this.server.to(`tenant:${user.tenantId}`).emit('presence:online', presenceEvent);
+      }
 
       // Send connection acknowledgment
       client.emit('connection:acknowledged', {
@@ -258,6 +267,11 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
     const user = client.data.user;
     if (!user) {
       return { error: 'Unauthorized' };
+    }
+
+    // Guests may not enumerate the workspace's online members.
+    if (user.role === 'guest') {
+      return { onlineUsers: [] };
     }
 
     const onlineUsers = await this.presenceService.getOnlineUsers(user.tenantId);

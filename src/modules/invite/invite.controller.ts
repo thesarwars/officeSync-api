@@ -46,10 +46,10 @@ export class InviteController {
    */
   @Post()
   @UseGuards(RolesGuard)
-  @Roles('admin', 'owner')
+  @Roles('admin', 'owner', 'manager')
   @ApiOperation({
     summary: 'Create invite',
-    description: 'Send an invitation to join the tenant (requires admin/owner)',
+    description: 'Invite a member (admin/owner) or a guest (admin/owner/manager)',
   })
   @ApiResponse({ status: 201, description: 'Invite created successfully', type: InviteResponseDto })
   @ApiResponse({ status: 409, description: 'Active invitation already exists' })
@@ -58,6 +58,15 @@ export class InviteController {
     @CurrentUser() user: JwtPayload,
     @Body() createDto: CreateInviteDto,
   ): Promise<InviteResponseDto> {
+    // Managers may invite guests (a project-scoped, read-only role) but not full
+    // members; member invites remain admin/owner only.
+    if (createDto.role !== 'guest') {
+      const actorRole = await this.workspaceMemberService.getRole(user.id, tenantId);
+      if (actorRole !== 'admin' && actorRole !== 'owner') {
+        throw new ForbiddenException('Only admins and owners can invite members');
+      }
+    }
+
     const invite = await this.service.create(tenantId, user.id, createDto);
     return this.service.transformToDto(invite);
   }

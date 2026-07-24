@@ -79,6 +79,34 @@ export type ActivityAction = (typeof ACTIVITY_ACTIONS)[keyof typeof ACTIVITY_ACT
 export const ALL_ACTION_VALUES = Object.values(ACTIVITY_ACTIONS);
 
 /**
+ * Activity actions a GUEST may see (EPIC-02). Deliberately excludes people/
+ * membership churn (assignee/lead/team changes), budget, and email/message
+ * integration events — the "non-sensitive activities" carve-out in STORY-015.
+ * A guest's activity feed is filtered to this set at the service layer.
+ */
+export const GUEST_VISIBLE_ACTIONS: string[] = [
+  ...Object.values(CORE_ACTIONS),
+  SPECIFIC_ACTIONS.STATUS_CHANGED,
+  SPECIFIC_ACTIONS.PRIORITY_CHANGED,
+  SPECIFIC_ACTIONS.LABEL_ADDED,
+  SPECIFIC_ACTIONS.LABEL_REMOVED,
+  SPECIFIC_ACTIONS.DATES_CHANGED,
+  SPECIFIC_ACTIONS.COMMENT_ADDED,
+  SPECIFIC_ACTIONS.COMMENT_CHANGED,
+  SPECIFIC_ACTIONS.COMMENT_REMOVED,
+  SPECIFIC_ACTIONS.NOTE_ADDED,
+  SPECIFIC_ACTIONS.NOTE_CHANGED,
+  SPECIFIC_ACTIONS.NOTE_REMOVED,
+  SPECIFIC_ACTIONS.FILE_UPLOADED,
+  SPECIFIC_ACTIONS.FILE_REMOVED,
+  SPECIFIC_ACTIONS.UPDATE_POSTED,
+  SPECIFIC_ACTIONS.UPDATE_CHANGED,
+  SPECIFIC_ACTIONS.UPDATE_REMOVED,
+  SPECIFIC_ACTIONS.TASK_CREATED,
+  SPECIFIC_ACTIONS.SUBTASK_CREATED,
+];
+
+/**
  * Action categories for grouping in UI
  */
 export const ACTION_CATEGORIES = {

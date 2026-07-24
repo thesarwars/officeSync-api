@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery, ApiParam }
 
 import { CurrentTenant, Roles } from '../../common/decorators';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { WorkspaceMemberService } from '../workspace/workspace-member.service';
 import { GuestAccessService } from './guest-access.service';
 import { GuestListItemDto } from './dto/guest.dto';
 
@@ -17,7 +18,10 @@ import { GuestListItemDto } from './dto/guest.dto';
 @UseGuards(RolesGuard)
 @Roles('owner', 'admin', 'manager')
 export class GuestController {
-  constructor(private readonly guestAccess: GuestAccessService) {}
+  constructor(
+    private readonly guestAccess: GuestAccessService,
+    private readonly workspaceMemberService: WorkspaceMemberService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'List guests', description: 'List the workspace guests, optionally scoped to one project.' })
@@ -57,10 +61,12 @@ export class GuestController {
       await this.guestAccess.revoke(tenantId, userId, projectId);
       return;
     }
-    // Revoke every project this guest can see in the workspace.
+    // Full revoke: drop every project grant AND the guest membership, so the guest
+    // can no longer sign in to (or linger as an active member of) this workspace.
     const grants = await this.guestAccess.listProjectIds(userId, tenantId);
     for (const pid of grants) {
       await this.guestAccess.revoke(tenantId, userId, pid);
     }
+    await this.workspaceMemberService.removeMember(tenantId, userId);
   }
 }

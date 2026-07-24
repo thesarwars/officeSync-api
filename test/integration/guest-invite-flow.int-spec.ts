@@ -181,12 +181,13 @@ describe('STORY-016 guest invite flow', () => {
       ).toBe(204);
       expect(await guestAccess.listProjectIds(guestUser.id, tenant.id)).toEqual([projectB.id]);
 
-      // Revoke the rest.
+      // Revoke the rest — a full revoke also removes the guest membership.
       expect((await request(ctx.server).delete(`/guests/${guestUser.id}`).set('Authorization', authz)).status).toBe(
         204,
       );
       expect(await guestAccess.listProjectIds(guestUser.id, tenant.id)).toEqual([]);
       expect(body<unknown[]>(await request(ctx.server).get('/guests').set('Authorization', authz)).data).toEqual([]);
+      expect(await members.getRole(guestUser.id, tenant.id)).toBeNull();
     });
 
     it('forbids a guest from reaching the admin guest directory', async () => {

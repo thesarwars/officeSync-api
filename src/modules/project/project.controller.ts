@@ -47,6 +47,7 @@ import {
   ProjectUpdateResponseDto,
 } from '../content/dto/content.dto';
 import { ActivityService } from '../activity/activity.service';
+import { GUEST_VISIBLE_ACTIONS } from '../activity/constants/action-types';
 import { ActivityFilterDto, ActivityPageResponseDto } from '../activity/dto/activity.dto';
 import { GanttService } from '../gantt/gantt.service';
 import {
@@ -383,8 +384,11 @@ export class ProjectController {
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
     @Query() filters: ActivityFilterDto,
+    @GuestProjectIds() guestProjectIds?: string[],
   ): Promise<ActivityPageResponseDto> {
-    return this.activityService.findByEntity(tenantId, 'project', id, filters);
+    // A guest (guestProjectIds is set only for guests) sees only non-sensitive activity types.
+    const allowedActions = guestProjectIds ? GUEST_VISIBLE_ACTIONS : undefined;
+    return this.activityService.findByEntity(tenantId, 'project', id, filters, allowedActions);
   }
 
   // ============================================================

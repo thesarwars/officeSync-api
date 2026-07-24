@@ -123,10 +123,11 @@ export class GuestAuthService {
       return { userId: row.userId, tenantId: row.tenantId };
     });
 
-    // The membership must still be active — a revoked guest cannot sign in.
+    // The membership must still be an active *guest* — a revoked guest cannot sign
+    // in, and a magic link must never mint a non-guest session if the role changed.
     const role = await this.workspaceMemberService.getRole(userId, tenantId);
-    if (!role) {
-      throw new UnauthorizedException('Your access to this workspace has been removed');
+    if (role !== 'guest') {
+      throw new UnauthorizedException('Your guest access to this workspace is no longer available');
     }
 
     const user = await this.authService.validateUser(userId);

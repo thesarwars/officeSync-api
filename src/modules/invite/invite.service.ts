@@ -221,7 +221,12 @@ export class InviteService {
       for (const projectId of projectIds) {
         await this.guestAccessService.grant(tenantId, user.id, projectId, inviterId, tx);
       }
-      await this.userService.setLastActiveWorkspace(user.id, tenantId, tx);
+      // Only steer login to this workspace for a brand-new guest. An existing user
+      // (e.g. a member of another workspace) keeps their current active workspace,
+      // so being invited as a guest elsewhere doesn't relocate their next login.
+      if (!existingUser) {
+        await this.userService.setLastActiveWorkspace(user.id, tenantId, tx);
+      }
 
       const [row] = await tx
         .insert(invites)

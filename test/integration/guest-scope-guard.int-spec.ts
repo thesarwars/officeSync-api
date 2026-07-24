@@ -3,7 +3,7 @@ import './setup/env';
 import request from 'supertest';
 
 import { GuestAccessService } from '../../src/modules/guest/guest-access.service';
-import { workspaceMembers } from '../../src/schema';
+import { activities, workspaceMembers } from '../../src/schema';
 import type { ProjectResponseDto } from '../../src/modules/project/dto/project.dto';
 import { createFile, createProject, createTask, createTenant, createUser } from './setup/factories';
 import {
@@ -138,6 +138,46 @@ describe('STORY-015 guest scope guard', () => {
       const res = await get(`/tasks?projectId=${s.projectB.id}`, s.guestAuth);
       expect(res.status).toBe(200);
       expect(body<{ id: string }[]>(res).data).toEqual([]);
+    });
+  });
+
+  describe('the guest board can load its read-only catalog', () => {
+    it('lets a guest read status/label catalogs (needed to render), but not write them', async () => {
+      const s = await scenario();
+      // These power the projects/tasks board grouping — a guest must be able to read them.
+      expect((await get('/settings/projects/statuses', s.guestAuth)).status).toBe(200);
+      expect((await get('/settings/tasks/statuses', s.guestAuth)).status).toBe(200);
+      expect((await get('/settings/projects/labels', s.guestAuth)).status).toBe(200);
+
+      // But not create/modify them.
+      const create = await request(ctx.server)
+        .post('/settings/projects/statuses')
+        .set('Authorization', s.guestAuth)
+        .send({ name: 'x', color: '#fff' });
+      expect(create.status).toBe(403);
+    });
+  });
+
+  describe('activity feed is limited to non-sensitive types for guests', () => {
+    it('hides member/assignment events, shows comment/status events', async () => {
+      const s = await scenario();
+      await ctx.db.insert(activities).values([
+        { tenantId: s.tenant.id, actorId: s.owner.id, entityType: 'project', entityId: s.projectA.id, action: 'comment_added' },
+        { tenantId: s.tenant.id, actorId: s.owner.id, entityType: 'project', entityId: s.projectA.id, action: 'assignee_added' },
+        { tenantId: s.tenant.id, actorId: s.owner.id, entityType: 'project', entityId: s.projectA.id, action: 'email_linked' },
+      ]);
+
+      const res = await get(`/projects/${s.projectA.id}/activities`, s.guestAuth);
+      expect(res.status).toBe(200);
+      const actions = body<{ data: { action: string }[] }>(res).data.data.map((a) => a.action);
+      expect(actions).toContain('comment_added');
+      expect(actions).not.toContain('assignee_added');
+      expect(actions).not.toContain('email_linked');
+
+      // The owner still sees everything.
+      const ownerRes = await get(`/projects/${s.projectA.id}/activities`, s.ownerAuth);
+      const ownerActions = body<{ data: { action: string }[] }>(ownerRes).data.data.map((a) => a.action);
+      expect(ownerActions).toEqual(expect.arrayContaining(['comment_added', 'assignee_added', 'email_linked']));
     });
   });
 

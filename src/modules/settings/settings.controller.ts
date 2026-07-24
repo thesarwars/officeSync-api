@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, HttpCode, HttpStatus, ParseUUIDPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
 import { SettingsService } from './settings.service';
+import { GuestReadable } from '../../common/decorators';
 import { CurrentUser, CurrentTenant } from '../../common/decorators';
 import type { JwtPayload } from '../../common/interfaces/jwt-payload.interface';
 import {
@@ -119,6 +120,7 @@ export class SettingsController {
   @Get('projects/labels')
   @ApiOperation({ summary: 'Get all project labels' })
   @ApiResponse({ status: 200, description: 'Project labels retrieved', type: [ProjectLabelResponseDto] })
+  @GuestReadable({ scope: 'self' })
   async getProjectLabels(@CurrentTenant() tenantId: string): Promise<ProjectLabelResponseDto[]> {
     return this.service.getProjectLabels(tenantId);
   }
@@ -164,6 +166,7 @@ export class SettingsController {
   @Get('tasks/labels')
   @ApiOperation({ summary: 'Get all task labels' })
   @ApiResponse({ status: 200, description: 'Task labels retrieved', type: [TaskLabelResponseDto] })
+  @GuestReadable({ scope: 'self' })
   async getTaskLabels(@CurrentTenant() tenantId: string): Promise<TaskLabelResponseDto[]> {
     return this.service.getTaskLabels(tenantId);
   }
@@ -209,6 +212,7 @@ export class SettingsController {
   @Get('projects/statuses')
   @ApiOperation({ summary: 'Get all project statuses' })
   @ApiResponse({ status: 200, description: 'Project statuses retrieved', type: [ProjectStatusResponseDto] })
+  @GuestReadable({ scope: 'self' })
   async getProjectStatuses(@CurrentTenant() tenantId: string): Promise<ProjectStatusResponseDto[]> {
     return this.service.getProjectStatuses(tenantId);
   }
@@ -254,6 +258,7 @@ export class SettingsController {
   @Get('tasks/statuses')
   @ApiOperation({ summary: 'Get all task statuses' })
   @ApiResponse({ status: 200, description: 'Task statuses retrieved', type: [TaskStatusResponseDto] })
+  @GuestReadable({ scope: 'self' })
   async getTaskStatuses(@CurrentTenant() tenantId: string): Promise<TaskStatusResponseDto[]> {
     return this.service.getTaskStatuses(tenantId);
   }
@@ -299,6 +304,7 @@ export class SettingsController {
   @Get('projects/update-types')
   @ApiOperation({ summary: 'Get all project update types' })
   @ApiResponse({ status: 200, description: 'Project update types retrieved', type: [ProjectUpdateTypeResponseDto] })
+  @GuestReadable({ scope: 'self' })
   async getProjectUpdateTypes(@CurrentTenant() tenantId: string): Promise<ProjectUpdateTypeResponseDto[]> {
     return this.service.getProjectUpdateTypes(tenantId);
   }
