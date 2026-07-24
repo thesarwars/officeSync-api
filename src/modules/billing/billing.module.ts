@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { BillingController } from './billing.controller';
 import { BillingService } from './billing.service';
 import { EntitlementsService } from './entitlements.service';
 import { EntitlementsGuestAdapter } from './entitlements-guest.adapter';
@@ -17,6 +18,7 @@ import { DatabaseModule } from '../../core/db';
 @Global()
 @Module({
   imports: [DatabaseModule],
+  controllers: [BillingController],
   providers: [
     BillingService,
     EntitlementsService,
