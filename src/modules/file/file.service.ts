@@ -19,6 +19,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { extname } from 'path';
 import * as mime from 'mime-types';
 import { EntitlementsService } from '../billing/entitlements.service';
+import { pushHistoryCutoff } from '../billing/history-cutoff.util';
 
 /**
  * File service handling file management operations
@@ -142,6 +143,9 @@ export class FileService {
 
     // Build filter conditions
     const conditions = [eq(files.tenantId, tenantId), isNull(files.deletedAt)];
+
+    // History window (EPIC-03): hide files older than the plan's cutoff.
+    pushHistoryCutoff(conditions, files.createdAt, await this.entitlements.getHistoryCutoff(tenantId));
 
     if (projectId) {
       conditions.push(eq(files.projectId, projectId));

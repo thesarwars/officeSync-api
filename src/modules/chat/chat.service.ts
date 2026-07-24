@@ -10,6 +10,8 @@ import { MessageQueryDto } from './dto/message-query.dto';
 import { ChatResponseDto, ChatParticipantDto, LastMessageDto } from './dto/chat-response.dto';
 import { MessageResponseDto } from './dto/message-response.dto';
 import { UpdateMessageDto } from './dto/update-message.dto';
+import { EntitlementsService } from '../billing/entitlements.service';
+import { historyCutoff } from '../billing/history-cutoff.util';
 
 /**
  * Chat Service
@@ -19,7 +21,10 @@ import { UpdateMessageDto } from './dto/update-message.dto';
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
 
-  constructor(@Inject(DRIZZLE_CLIENT) private readonly db: Database) {}
+  constructor(
+    @Inject(DRIZZLE_CLIENT) private readonly db: Database,
+    private readonly entitlements: EntitlementsService,
+  ) {}
 
   /**
    * Create a new chat
@@ -580,9 +585,18 @@ export class ChatService {
     const { page = 1, limit = 50 } = query;
     const offset = (page - 1) * limit;
 
+    // History window (EPIC-03): hide messages older than the plan's cutoff — both
+    // the page and the total count, so pagination doesn't report hidden messages.
+    const cutoff = await this.entitlements.getHistoryCutoff(tenantId);
+    const messageWhere = and(
+      eq(chatMessages.chatId, chatId),
+      isNull(chatMessages.deletedAt),
+      historyCutoff(chatMessages.createdAt, cutoff),
+    );
+
     // Get messages (newest first)
     const messagesList = await this.db.query.chatMessages.findMany({
-      where: and(eq(chatMessages.chatId, chatId), isNull(chatMessages.deletedAt)),
+      where: messageWhere,
       orderBy: [desc(chatMessages.createdAt)],
       limit,
       offset,
@@ -596,11 +610,11 @@ export class ChatService {
     const messagePromises = messagesList.map((m) => this.getMessageById(m.id, userId, tenantId));
     const messagesData = await Promise.all(messagePromises);
 
-    // Get total count
+    // Get total count (same history window as the list above)
     const [totalResult] = await this.db
       .select({ count: sql<number>`count(*)` })
       .from(chatMessages)
-      .where(and(eq(chatMessages.chatId, chatId), isNull(chatMessages.deletedAt)));
+      .where(messageWhere);
 
     const total = Number(totalResult?.count || 0);
 
