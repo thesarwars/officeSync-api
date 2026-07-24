@@ -221,8 +221,10 @@ export class UserController {
     @CurrentTenant() tenantId: string,
     @Body() updateDto: UpdateUserDto,
   ): Promise<UserResponseDto> {
-    // Remove role from update if present - users can't change their own role
-    const { ...profileUpdate } = updateDto;
+    // Users can't change their own role. The role has to be named explicitly to
+    // be dropped — a bare rest spread copies it straight through, which let an
+    // admin promote themselves to owner.
+    const { role: _selfRoleChangeIsNotAllowed, ...profileUpdate } = updateDto;
 
     const actorRole = await this.resolveActorRole(currentUser.id, tenantId);
     const user = await this.service.update(currentUser.id, tenantId, profileUpdate, actorRole);

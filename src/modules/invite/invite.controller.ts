@@ -66,7 +66,9 @@ export class InviteController {
    * List all invites
    */
   @Get()
-  @ApiOperation({ summary: 'List all invites', description: 'Get all invitations for the tenant' })
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'owner')
+  @ApiOperation({ summary: 'List all invites', description: 'Get all invitations for the tenant (admin/owner)' })
   @ApiResponse({ status: 200, description: 'Invites retrieved successfully', type: [InviteResponseDto] })
   async findAll(@CurrentTenant() tenantId: string): Promise<InviteResponseDto[]> {
     const invites = await this.service.findAll(tenantId);
@@ -77,7 +79,12 @@ export class InviteController {
    * List pending invites
    */
   @Get('pending')
-  @ApiOperation({ summary: 'List pending invites', description: 'Get pending invitations for the tenant' })
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'owner')
+  @ApiOperation({
+    summary: 'List pending invites',
+    description: 'Get pending invitations for the tenant (admin/owner)',
+  })
   @ApiResponse({ status: 200, description: 'Pending invites retrieved successfully', type: [InviteResponseDto] })
   async findPending(@CurrentTenant() tenantId: string): Promise<InviteResponseDto[]> {
     const invites = await this.service.findPending(tenantId);

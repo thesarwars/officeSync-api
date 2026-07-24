@@ -39,6 +39,7 @@ import { NotificationService } from '../notification/notification.service';
 import { NotificationType } from '../notification/enums/notification-type.enum';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import { LIST_SAFETY_CEILING } from '../../common/constants/list-limits';
+import { WorkspaceMemberService } from '../workspace/workspace-member.service';
 
 interface QueryParams {
   search?: string;
@@ -67,6 +68,7 @@ export class ProjectService {
     private readonly labelToggleService: ProjectLabelToggleService,
     private readonly notificationService: NotificationService,
     @Inject(forwardRef(() => AppWebSocketGateway)) private readonly wsGateway: AppWebSocketGateway,
+    private readonly workspaceMemberService: WorkspaceMemberService,
   ) {}
 
   /**
@@ -85,7 +87,7 @@ export class ProjectService {
     this.logger.log(`Creating project for tenant: ${tenantId}`);
 
     // Validate assignees and lead are not archived
-    await this.validateAssigneesNotArchived(createDto.assignees, createDto.leadId);
+    await this.validateAssigneesNotArchived(tenantId, createDto.assignees, createDto.leadId);
 
     // Generate identifier if not provided
     const identifier = createDto.identifier
@@ -392,7 +394,7 @@ export class ProjectService {
     }
 
     // Validate new assignees and lead are not archived
-    await this.validateAssigneesNotArchived(updateDto.assignees, updateDto.leadId);
+    await this.validateAssigneesNotArchived(tenantId, updateDto.assignees, updateDto.leadId);
 
     // Destructure fileIds and labelIds from updateDto to handle separately
     const { fileIds, labelIds, ...projectUpdateData } = updateDto;
@@ -753,20 +755,19 @@ export class ProjectService {
    * Validate that assignees and lead are not archived users
    * Called during create and update to block new assignments to archived members
    */
-  async validateAssigneesNotArchived(assignees?: string[], leadId?: string): Promise<void> {
+  async validateAssigneesNotArchived(tenantId: string, assignees?: string[], leadId?: string): Promise<void> {
     const idsToCheck: string[] = [];
     if (leadId) idsToCheck.push(leadId);
     if (assignees && assignees.length > 0) idsToCheck.push(...assignees);
 
     if (idsToCheck.length === 0) return;
 
+    // "Archived" is a per-workspace membership state, not a deleted account:
+    // checking users.deleted_at here would never fire again.
     const uniqueIds = [...new Set(idsToCheck)];
-    const archivedUsers = await this.db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(inArray(users.id, uniqueIds), isNotNull(users.deletedAt)));
+    const notMembers = await this.workspaceMemberService.findNonActiveMembers(tenantId, uniqueIds);
 
-    if (archivedUsers.length > 0) {
+    if (notMembers.length > 0) {
       throw new BadRequestException('Cannot assign an archived member to a project');
     }
   }

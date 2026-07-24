@@ -26,7 +26,11 @@ import type { WorkspaceMember } from '../workspace/schema/workspace-member.schem
  * `tenantId` is the workspace being viewed, and `deletedAt` means "archived
  * from this workspace" — removing a member no longer touches their account.
  */
-export type WorkspaceScopedUser = Omit<User, 'role'> & { role: WorkspaceMember['role'] };
+export type WorkspaceScopedUser = Omit<User, 'role' | 'tenantId'> & {
+  role: WorkspaceMember['role'];
+  /** The workspace this view is taken from — always set, unlike `users.tenant_id`. */
+  tenantId: string;
+};
 
 /**
  * User Service
@@ -487,6 +491,11 @@ export class UserService {
    * Transform user to DTO with assignment counts (single user)
    */
   async transformToDto(user: WorkspaceScopedUser): Promise<UserResponseDto> {
+    // Everything below is scoped to the workspace this view is taken from. A
+    // member who also belongs to another workspace must not have that
+    // workspace's team name/identifier or assignment counts surfaced here.
+    const tenantId = user.tenantId;
+
     const [[projectCountResult], [taskCountResult], teamMembership] = await Promise.all([
       // Count projects where user is in assignees array or is lead
       this.db
@@ -494,6 +503,7 @@ export class UserService {
         .from(projects)
         .where(
           and(
+            eq(projects.tenantId, tenantId),
             or(sql`${projects.assignees} @> ARRAY[${user.id}]::uuid[]`, eq(projects.leadId, user.id)),
             isNull(projects.deletedAt),
           ),
@@ -503,7 +513,13 @@ export class UserService {
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(tasks)
-        .where(and(sql`${tasks.assignees} @> ARRAY[${user.id}]::uuid[]`, isNull(tasks.deletedAt))),
+        .where(
+          and(
+            eq(tasks.tenantId, tenantId),
+            sql`${tasks.assignees} @> ARRAY[${user.id}]::uuid[]`,
+            isNull(tasks.deletedAt),
+          ),
+        ),
 
       // Get team membership (include archived teams with isDeleted flag)
       this.db
@@ -515,7 +531,7 @@ export class UserService {
           teamDeletedAt: teams.deletedAt,
         })
         .from(teamMembers)
-        .innerJoin(teams, eq(teamMembers.teamId, teams.id))
+        .innerJoin(teams, and(eq(teamMembers.teamId, teams.id), eq(teams.tenantId, tenantId)))
         .where(and(eq(teamMembers.userId, user.id), isNull(teamMembers.deletedAt)))
         .limit(1),
     ]);
@@ -559,6 +575,9 @@ export class UserService {
     }
 
     const userIds = users.map((u) => u.id);
+    // Every user in the batch is viewed from the same workspace; scope all the
+    // aggregates to it so another workspace's teams and counts never bleed in.
+    const tenantId = users[0].tenantId;
 
     // Batch fetch assignment counts for all users
     const [projectCounts, taskCounts] = await Promise.all([
@@ -571,6 +590,7 @@ export class UserService {
         .from(projects)
         .where(
           and(
+            eq(projects.tenantId, tenantId),
             sql`${projects.assignees} && ARRAY[${sql.join(
               userIds.map((id) => sql`${id}::uuid`),
               sql`, `,
@@ -587,7 +607,7 @@ export class UserService {
               count: sql<number>`count(*)::int`,
             })
             .from(projects)
-            .where(and(inArray(projects.leadId, userIds), isNull(projects.deletedAt)))
+            .where(and(eq(projects.tenantId, tenantId), inArray(projects.leadId, userIds), isNull(projects.deletedAt)))
             .groupBy(projects.leadId)
             .then((leadCounts) => {
               // Merge assignee counts and lead counts
@@ -607,6 +627,7 @@ export class UserService {
         .from(tasks)
         .where(
           and(
+            eq(tasks.tenantId, tenantId),
             sql`${tasks.assignees} && ARRAY[${sql.join(
               userIds.map((id) => sql`${id}::uuid`),
               sql`, `,
@@ -629,7 +650,7 @@ export class UserService {
         teamDeletedAt: teams.deletedAt,
       })
       .from(teamMembers)
-      .innerJoin(teams, eq(teamMembers.teamId, teams.id))
+      .innerJoin(teams, and(eq(teamMembers.teamId, teams.id), eq(teams.tenantId, tenantId)))
       .where(and(inArray(teamMembers.userId, userIds), isNull(teamMembers.deletedAt)));
 
     // Build a map of userId -> first team membership
