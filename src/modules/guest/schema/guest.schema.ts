@@ -1,8 +1,14 @@
-import { pgTable, uuid, text, timestamp, index, uniqueIndex } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, pgEnum, index, uniqueIndex } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { tenants } from '../../tenant/schema/tenant.schema';
 import { users } from '../../user/schema/user.schema';
 import { projects } from '../../project/schema/project.schema';
+
+/** Guest access level. Only `read` for now; the enum leaves room for future levels. */
+export const guestAccessLevelEnum = pgEnum('guest_access_level', ['read']);
+
+/** Purpose of a guest auth token. Only `login` today; extensible. */
+export const guestAuthPurposeEnum = pgEnum('guest_auth_purpose', ['login']);
 
 /**
  * Guest project access (EPIC-02)
@@ -26,7 +32,10 @@ export const guestProjectAccess = pgTable(
     projectId: uuid('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
-    grantedBy: uuid('granted_by').references(() => users.id),
+    access: guestAccessLevelEnum('access').notNull().default('read'),
+    grantedBy: uuid('granted_by')
+      .notNull()
+      .references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -67,6 +76,7 @@ export const guestAuthTokens = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: 'cascade' }),
     tokenHash: text('token_hash').notNull().unique(),
+    purpose: guestAuthPurposeEnum('purpose').notNull().default('login'),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     consumedAt: timestamp('consumed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

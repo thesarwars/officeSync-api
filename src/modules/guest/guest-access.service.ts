@@ -30,7 +30,7 @@ export class GuestAccessService {
     tenantId: string,
     userId: string,
     projectId: string,
-    grantedBy?: string | null,
+    grantedBy: string,
     tx?: DbTransaction,
   ): Promise<GuestProjectAccess> {
     const executor: DbExecutor = tx ?? this.db;
@@ -44,7 +44,7 @@ export class GuestAccessService {
     if (existing) {
       const [reactivated] = await executor
         .update(guestProjectAccess)
-        .set({ tenantId, grantedBy: grantedBy ?? null, deletedAt: null, updatedAt: new Date() })
+        .set({ tenantId, grantedBy, deletedAt: null, updatedAt: new Date() })
         .where(eq(guestProjectAccess.id, existing.id))
         .returning();
       this.logger.log(`Reactivated guest access for user ${userId} to project ${projectId}`);
@@ -53,7 +53,7 @@ export class GuestAccessService {
 
     const [row] = await executor
       .insert(guestProjectAccess)
-      .values({ tenantId, userId, projectId, grantedBy: grantedBy ?? null })
+      .values({ tenantId, userId, projectId, grantedBy })
       .returning();
     this.logger.log(`Granted guest access for user ${userId} to project ${projectId}`);
     return row;
