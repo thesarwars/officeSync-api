@@ -119,6 +119,8 @@ import { ChatModule } from './modules/chat/chat.module';
      * Execution Order:
      * 1. JwtAuthGuard - Validates JWT token, populates request.user with JWT payload (id, tenantId, email, role, etc.)
      * 2. TenantGuard - Extracts tenantId from request.user, attaches it to request.tenantId for RLS enforcement
+     * 3. GuestScopeGuard - For role=guest: deny-by-default, read-only, project-scoped (EPIC-02)
+     * 4. RolesGuard - per-route @Roles() using the live workspace role
      * 3. RolesGuard - Applied per-route via @UseGuards(RolesGuard) and @Roles() decorator
      *
      * Decorator Usage:
