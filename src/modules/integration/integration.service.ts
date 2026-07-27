@@ -2,7 +2,7 @@ import { Injectable, Inject, BadRequestException, UnauthorizedException, Logger 
 import { ConfigService } from '@nestjs/config';
 // import { Logger } from 'nestjs-pino';
 import { ConfidentialClientApplication } from '@azure/msal-node';
-import type { AuthenticationResult } from '@azure/msal-node';
+import type { AuthenticationResult, Configuration } from '@azure/msal-node';
 import { Client } from '@microsoft/microsoft-graph-client';
 import { eq, and, isNull } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
@@ -31,8 +31,10 @@ import { CalendarWebhookHandler } from './handlers/calendar-webhook.handler';
 export class IntegrationService {
   private readonly table = 'integrations';
   private readonly logger = new Logger(IntegrationService.name);
-  private readonly msalClient: ConfidentialClientApplication;
+  private readonly msalConfig: Configuration;
   private readonly redirectUri: string;
+  /** Signs the OAuth `state` so the callback can trust what it carries. */
+  private readonly stateSecret: string;
   private readonly outlookScopes: string[];
 
   constructor(
@@ -44,22 +46,34 @@ export class IntegrationService {
   ) {
     // Initialize MSAL client for integration
     this.redirectUri = this.configService.get<string>('MS_INTEGRATION_REDIRECT_URI')!;
+    this.stateSecret = this.configService.getOrThrow<string>('TOKEN_ENCRYPTION_SECRET');
     const tenantId = this.configService.get<string>('MS_TENANT_ID') ?? 'common';
     const authority =
       tenantId === 'common'
         ? 'https://login.microsoftonline.com/common'
         : `https://login.microsoftonline.com/${tenantId}`;
 
-    this.msalClient = new ConfidentialClientApplication({
+    this.msalConfig = {
       auth: {
         clientId: this.configService.get<string>('MS_CLIENT_ID')!,
         authority,
         clientSecret: this.configService.get<string>('MS_CLIENT_SECRET')!,
       },
-    });
+    };
 
     // Set default scopes for token acquisition for Outlook integration
     this.outlookScopes = this.getRequiredScopes(IntegrationType.MS_OUTLOOK);
+  }
+
+  /**
+   * Build a fresh MSAL client for a single call.
+   *
+   * The integration callback serializes the client's token cache after
+   * exchanging the auth code; a process-shared client would let two concurrent
+   * connect flows persist each other's tokens.
+   */
+  private buildMsalClient(): ConfidentialClientApplication {
+    return new ConfidentialClientApplication(this.msalConfig);
   }
 
   /**
@@ -100,13 +114,17 @@ export class IntegrationService {
       token: randomToken,
       timestamp: Date.now(),
     };
-    const state = Buffer.from(JSON.stringify(stateData)).toString('base64');
+    // Sign the payload: the callback is public and reads userId/tenantId
+    // straight out of this blob, so an unsigned state lets a caller nominate
+    // whose account the tokens get attached to.
+    const statePayload = Buffer.from(JSON.stringify(stateData)).toString('base64');
+    const state = `${statePayload}.${CryptoUtil.hmac(statePayload, this.stateSecret)}`;
 
     this.logger.debug(
       `Initiating Outlook Integration with type ${type}, redirect uri: ${this.redirectUri}, and scopes: ${this.outlookScopes.join(', ')}`,
     );
 
-    const authUrl = await this.msalClient.getAuthCodeUrl({
+    const authUrl = await this.buildMsalClient().getAuthCodeUrl({
       scopes: this.outlookScopes,
       redirectUri: this.redirectUri,
       state,
@@ -170,8 +188,26 @@ export class IntegrationService {
       // Decode URL encoding (%3d → =, etc.)
       const decodedState = decodeURIComponent(state);
 
-      stateData = JSON.parse(Buffer.from(decodedState, 'base64').toString()) as typeof stateData;
-    } catch {
+      // Split on the last '.': base64 never contains one, so everything before
+      // it is the payload and everything after it the tag.
+      const separator = decodedState.lastIndexOf('.');
+      if (separator === -1) {
+        throw new BadRequestException('Invalid state parameter');
+      }
+
+      const statePayload = decodedState.slice(0, separator);
+      const signature = decodedState.slice(separator + 1);
+
+      // Verify before parsing — nothing in the payload is trustworthy until the
+      // signature checks out.
+      if (!CryptoUtil.verifyHmac(statePayload, signature, this.stateSecret)) {
+        this.logger.warn('Rejected integration callback with an invalid state signature');
+        throw new BadRequestException('Invalid state parameter');
+      }
+
+      stateData = JSON.parse(Buffer.from(statePayload, 'base64').toString()) as typeof stateData;
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
       throw new BadRequestException('Invalid state parameter');
     }
 
@@ -184,8 +220,9 @@ export class IntegrationService {
     const { type: integrationType, userId, tenantId } = stateData;
 
     try {
-      // Exchange code for tokens with integration scopes
-      const tokenResponse: AuthenticationResult = await this.msalClient.acquireTokenByCode({
+      // Exchange code for tokens on a client owned by this call
+      const client = this.buildMsalClient();
+      const tokenResponse: AuthenticationResult = await client.acquireTokenByCode({
         code,
         scopes: this.outlookScopes,
         redirectUri: this.redirectUri,
@@ -196,7 +233,7 @@ export class IntegrationService {
       }
 
       // Get the serialized token cache from MSAL
-      const serializedTokenCache = this.msalClient.getTokenCache().serialize();
+      const serializedTokenCache = client.getTokenCache().serialize();
 
       // Log token acquisition
       this.logger.debug(`Acquired '${integrationType}' token for user ${userId}`);

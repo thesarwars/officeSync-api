@@ -29,7 +29,7 @@ import {
   UserProfileDto,
   MicrosoftUserProfile,
 } from './dto/auth.dto';
-import type { AuthenticationResult } from '@azure/msal-node';
+import type { AuthenticationResult, Configuration } from '@azure/msal-node';
 import { TokenService } from '../token/token.service';
 import { StorageService } from '../file/storage.service';
 
@@ -57,8 +57,10 @@ interface StateData {
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
-  private readonly msalClient: ConfidentialClientApplication;
+  private readonly msalConfig: Configuration;
   private readonly redirectUri: string;
+  /** Signs the OAuth `state` so the public callback can trust what it carries. */
+  private readonly stateSecret: string;
   private readonly scopes = ['openid', 'profile', 'email', 'offline_access', 'User.Read'];
 
   constructor(
@@ -74,6 +76,7 @@ export class AuthService {
   ) {
     // Initialize MSAL client
     this.redirectUri = this.configService.get<string>('MS_REDIRECT_URI')!;
+    this.stateSecret = this.configService.getOrThrow<string>('TOKEN_ENCRYPTION_SECRET');
 
     const tenantId = this.configService.get<string>('MS_TENANT_ID') ?? 'common';
     const authority =
@@ -81,13 +84,25 @@ export class AuthService {
         ? 'https://login.microsoftonline.com/common'
         : `https://login.microsoftonline.com/${tenantId}`;
 
-    this.msalClient = new ConfidentialClientApplication({
+    this.msalConfig = {
       auth: {
         clientId: this.configService.get<string>('MS_CLIENT_ID')!,
         authority,
         clientSecret: this.configService.get<string>('MS_CLIENT_SECRET')!,
       },
-    });
+    };
+  }
+
+  /**
+   * Build a fresh MSAL client for a single call.
+   *
+   * The login callback serializes the client's token cache after exchanging the
+   * auth code. On a process-shared client two concurrent logins accumulate both
+   * accounts in that one cache, so each user's row would be written a cache
+   * containing the other's tokens.
+   */
+  private buildMsalClient(): ConfidentialClientApplication {
+    return new ConfidentialClientApplication(this.msalConfig);
   }
 
   /**
@@ -123,16 +138,22 @@ export class AuthService {
     };
 
     // Build authorization URL request
+    // Sign the payload. The callback is public and reads the invitation
+    // metadata — tenantId and tenantRole among it — straight out of this blob,
+    // so an unsigned state lets a caller pick which workspace to join, and as
+    // what.
+    const statePayload = Buffer.from(JSON.stringify(stateData)).toString('base64');
+
     const authUrlRequest: AuthorizationUrlRequest = {
       scopes: this.scopes,
       redirectUri: this.redirectUri,
-      state: Buffer.from(JSON.stringify(stateData)).toString('base64'),
+      state: `${statePayload}.${CryptoUtil.hmac(statePayload, this.stateSecret)}`,
       prompt: 'select_account',
     };
 
     try {
       // Generate authorization URL for client redirection
-      const authUrl = await this.msalClient.getAuthCodeUrl(authUrlRequest);
+      const authUrl = await this.buildMsalClient().getAuthCodeUrl(authUrlRequest);
 
       return {
         authUrl,
@@ -167,8 +188,26 @@ export class AuthService {
       // Decode URL encoding (%3d → =, etc.)
       const decodedState = decodeURIComponent(state);
 
-      stateData = JSON.parse(Buffer.from(decodedState, 'base64').toString()) as StateData;
-    } catch {
+      // Split on the last '.': base64 never contains one, so everything before
+      // it is the payload and everything after it the tag.
+      const separator = decodedState.lastIndexOf('.');
+      if (separator === -1) {
+        throw new BadRequestException('Invalid state parameter');
+      }
+
+      const statePayload = decodedState.slice(0, separator);
+      const signature = decodedState.slice(separator + 1);
+
+      // Verify before parsing — nothing in the payload is trustworthy until the
+      // signature checks out.
+      if (!CryptoUtil.verifyHmac(statePayload, signature, this.stateSecret)) {
+        this.logger.warn('Rejected auth callback with an invalid state signature');
+        throw new BadRequestException('Invalid state parameter');
+      }
+
+      stateData = JSON.parse(Buffer.from(statePayload, 'base64').toString()) as StateData;
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
       throw new BadRequestException('Invalid state parameter');
     }
 
@@ -186,14 +225,15 @@ export class AuthService {
     };
 
     try {
-      // Exchange authorization code for tokens
-      const tokenResponse: AuthenticationResult = await this.msalClient.acquireTokenByCode(tokenRequest);
+      // Exchange authorization code for tokens on a client owned by this call
+      const client = this.buildMsalClient();
+      const tokenResponse: AuthenticationResult = await client.acquireTokenByCode(tokenRequest);
       if (!tokenResponse) {
         throw new UnauthorizedException('Failed to acquire tokens');
       }
 
       // Get the serialized token cache from MSAL
-      const serializedTokenCache = this.msalClient.getTokenCache().serialize();
+      const serializedTokenCache = client.getTokenCache().serialize();
 
       this.logger.debug('Successfully acquired tokens from Microsoft');
       this.logger.debug(tokenResponse);
@@ -464,7 +504,7 @@ export class AuthService {
     const tenantRole = (metadata.tenantRole as UserRole) || UserRole.MEMBER;
     const teamRole = metadata.teamRole as TeamMemberRole | undefined;
 
-    let isNewUser = false;
+    const isNewUser = !user;
 
     if (user) {
       // Ensure user is not already bound to another tenant
@@ -476,58 +516,76 @@ export class AuthService {
       if (user.tenantId && user.tenantId === metadata.tenantId) {
         throw new BadRequestException('You are already a member of this organization');
       }
+    }
 
-      // Assign tenant and role if missing
-      if (!user.tenantId) {
-        const [updatedUser] = await this.db
-          .update(users)
-          .set({
-            tenantId: metadata.tenantId,
-            role: tenantRole,
-            updatedAt: new Date(),
-          })
-          .where(eq(users.id, user.id))
-          .returning();
-
-        user = updatedUser;
-      }
-    } else {
-      // Detect timezone from Microsoft mailbox settings
+    // Detect timezone from Microsoft mailbox settings. This Graph round-trip
+    // happens before the transaction opens — a network call must never hold one.
+    let timezone: string | undefined;
+    if (isNewUser) {
       const inviteGraphClient = Client.init({
         authProvider: (done) => {
           done(null, tokenResponse.accessToken);
         },
       });
-      const timezone = await this.fetchMailboxTimezone(inviteGraphClient);
-
-      // Create new user bound to tenant and role
-      user = await this.userService.createFromMsProfile(msProfile, metadata.tenantId || null, tenantRole, timezone);
-      isNewUser = true;
-      this.logger.log(`New user created via invitation: ${user.id} (${email}), timezone: ${timezone || 'UTC'}`);
+      timezone = await this.fetchMailboxTimezone(inviteGraphClient);
     }
 
-    // Add user to team if specified
-    if (metadata.teamId && teamRole) {
-      try {
-        await this.teamService.addMember(metadata.teamId, metadata.tenantId || '', user.id, teamRole);
-        this.logger.log(`Added user ${user.id} to team ${metadata.teamId} with role ${teamRole}`);
-      } catch (error) {
-        if (!(error instanceof ConflictException)) {
-          throw error;
+    /**
+     * Joining the tenant, joining the team, and consuming the invite are one
+     * unit of work. Previously each ran on its own connection and a failure
+     * partway left the user half-joined — or, because markAsAccepted's error
+     * was swallowed, burned the invite while the membership succeeded.
+     */
+    user = await this.db.transaction(async (tx) => {
+      let member = user;
+
+      if (member) {
+        // Assign tenant and role if missing
+        if (!member.tenantId) {
+          const [updatedUser] = await tx
+            .update(users)
+            .set({
+              tenantId: metadata.tenantId,
+              role: tenantRole,
+              updatedAt: new Date(),
+            })
+            .where(eq(users.id, member.id))
+            .returning();
+
+          member = updatedUser;
         }
-        this.logger.log(`User ${user.id} is already a member of team ${metadata.teamId}`);
+      } else {
+        // Create new user bound to tenant and role
+        member = await this.userService.createFromMsProfile(
+          msProfile,
+          metadata.tenantId || null,
+          tenantRole,
+          timezone,
+          tx,
+        );
+        this.logger.log(`New user created via invitation: ${member.id} (${email}), timezone: ${timezone || 'UTC'}`);
       }
-    }
 
-    // Mark invitation as accepted
-    if (metadata.inviteToken) {
-      try {
-        await this.inviteService.markAsAccepted(metadata.inviteToken);
-      } catch (error) {
-        this.logger.error(`Failed to mark invitation as accepted: ${(error as Error).message}`);
-        // Continue even if marking fails
+      // Add user to team if specified
+      if (metadata.teamId && teamRole) {
+        try {
+          await this.teamService.addMember(metadata.teamId, metadata.tenantId || '', member.id, teamRole, tx);
+          this.logger.log(`Added user ${member.id} to team ${metadata.teamId} with role ${teamRole}`);
+        } catch (error) {
+          if (!(error instanceof ConflictException)) {
+            throw error;
+          }
+          this.logger.log(`User ${member.id} is already a member of team ${metadata.teamId}`);
+        }
       }
-    }
+
+      // Mark invitation as accepted
+      if (metadata.inviteToken) {
+        await this.inviteService.markAsAccepted(metadata.inviteToken, tx);
+      }
+
+      return member;
+    });
 
     // Persist Microsoft tokens
     if (tokenResponse.account) {

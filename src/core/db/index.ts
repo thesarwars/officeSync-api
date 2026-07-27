@@ -26,6 +26,12 @@ export const DrizzleProvider: Provider = {
 export type { Database };
 
 /**
+ * Transaction types for the `tx ?? this.db` convention — see
+ * config/database.config.ts.
+ */
+export type { DbExecutor, DbTransaction } from '../../config/database.config';
+
+/**
  * Export DatabaseModule
  */
 export { DatabaseModule } from './database.module';

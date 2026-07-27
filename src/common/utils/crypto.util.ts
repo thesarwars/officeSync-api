@@ -1,4 +1,4 @@
-import { randomBytes, createCipheriv, createDecipheriv, scryptSync } from 'crypto';
+import { randomBytes, createCipheriv, createDecipheriv, createHmac, scryptSync, timingSafeEqual } from 'crypto';
 
 /**
  * Crypto Utility
@@ -49,5 +49,32 @@ export class CryptoUtil {
    */
   static generateRandomToken(length: number = 16): string {
     return randomBytes(length).toString('hex');
+  }
+
+  /**
+   * Compute an HMAC-SHA256 tag over data
+   * @param data - Payload to authenticate
+   * @param secret - Shared secret
+   * @returns Hex-encoded tag
+   */
+  static hmac(data: string, secret: string): string {
+    return createHmac('sha256', secret).update(data).digest('hex');
+  }
+
+  /**
+   * Verify an HMAC-SHA256 tag in constant time
+   * @param data - Payload the tag should authenticate
+   * @param tag - Tag supplied by the caller
+   * @param secret - Shared secret
+   * @returns Whether the tag is valid for this data
+   */
+  static verifyHmac(data: string, tag: string, secret: string): boolean {
+    const expected = Buffer.from(this.hmac(data, secret), 'utf8');
+    const actual = Buffer.from(tag, 'utf8');
+
+    // timingSafeEqual throws on a length mismatch, which is itself a mismatch.
+    if (expected.length !== actual.length) return false;
+
+    return timingSafeEqual(expected, actual);
   }
 }

@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { eq, and, isNull, isNotNull, inArray, or, sql, ilike, desc, asc } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
-import type { Database } from '../../core/db';
+import type { Database, DbExecutor, DbTransaction } from '../../core/db';
 import { Logger } from 'nestjs-pino';
 import { users, userPreferences, User, UserPreferences, InsertUser } from './schema/user.schema';
 import { UpdateUserDto, UpdateUserPreferencesDto, UserRole, UserResponseDto } from './dto/user.dto';
@@ -404,12 +404,14 @@ export class UserService {
     tenantId: string | null = null,
     role: UserRole = UserRole.OWNER,
     timezone?: string,
+    tx?: DbTransaction,
   ): Promise<User> {
     const email = msProfile.mail || msProfile.userPrincipalName;
+    const executor: DbExecutor = tx ?? this.db;
 
     this.logger.log(`Creating user from MS profile: ${email}, tenantId: ${tenantId || 'none'}`);
 
-    const [newUser] = await this.db
+    const [newUser] = await executor
       .insert(users)
       .values({
         tenantId: tenantId || null,
@@ -427,7 +429,7 @@ export class UserService {
 
     // Create default user preferences with timezone on user creation (one-time)
     try {
-      await this.db.insert(userPreferences).values({
+      await executor.insert(userPreferences).values({
         userId: newUser.id,
         timezone: timezone || 'UTC',
         notifications: {
@@ -449,8 +451,12 @@ export class UserService {
       });
       this.logger.log(`Default preferences created for user: ${newUser.id}`);
     } catch (prefError) {
+      // Inside a caller's transaction the failed statement has already put the
+      // transaction into an aborted state, so swallowing here would only defer
+      // the error to a later, more confusing statement. Standalone, this stays
+      // non-critical: preferences are lazily created on first access.
+      if (tx) throw prefError;
       this.logger.warn(`Failed to create default preferences for user ${newUser.id}: ${prefError}`);
-      // Non-critical - preferences will be lazily created on first access
     }
 
     this.logger.log(`User created successfully: ${newUser.id}`);

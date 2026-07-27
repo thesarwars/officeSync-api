@@ -1,7 +1,7 @@
 import { Injectable, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
 import { eq, and, isNull } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
-import type { Database } from '../../core/db';
+import type { Database, DbTransaction } from '../../core/db';
 import { Logger } from 'nestjs-pino';
 import { tenants, tenantPreferences, Tenant, TenantPreferences } from './schema/tenant.schema';
 import { UpdateTenantDto, UpdateTenantPreferencesDto, TenantStatus } from './dto/tenant.dto';
@@ -94,10 +94,14 @@ export class TenantService {
   /**
    * Mark tenant as onboarded
    */
-  async markAsOnboarded(tenantId: string, status: TenantStatus = TenantStatus.TRIAL): Promise<void> {
+  async markAsOnboarded(
+    tenantId: string,
+    status: TenantStatus = TenantStatus.TRIAL,
+    tx?: DbTransaction,
+  ): Promise<void> {
     this.logger.log(`Marking tenant as onboarded: ${tenantId}`);
 
-    await this.db
+    await (tx ?? this.db)
       .update(tenants)
       .set({
         status: status,
@@ -113,10 +117,10 @@ export class TenantService {
   /**
    * Create default tenant preferences (public for onboarding)
    */
-  async createDefaultPreferences(tenantId: string): Promise<TenantPreferences> {
+  async createDefaultPreferences(tenantId: string, tx?: DbTransaction): Promise<TenantPreferences> {
     this.logger.log(`Creating default preferences for tenant: ${tenantId}`);
 
-    const [newPreferences] = await this.db
+    const [newPreferences] = await (tx ?? this.db)
       .insert(tenantPreferences)
       .values({
         tenantId,

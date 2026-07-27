@@ -466,8 +466,11 @@ export class ProjectController {
     description: 'Comments retrieved successfully',
     type: [CommentResponseDto],
   })
-  async getComments(@Param('id', ParseUUIDPipe) id: string): Promise<CommentResponseDto[]> {
-    return this.contentService.getComments('project', id);
+  async getComments(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<CommentResponseDto[]> {
+    return this.contentService.getComments(tenantId, 'project', id);
   }
 
   /**
@@ -552,8 +555,11 @@ export class ProjectController {
     description: 'Notes retrieved successfully',
     type: [NoteResponseDto],
   })
-  async getNotes(@Param('id', ParseUUIDPipe) id: string): Promise<NoteResponseDto[]> {
-    return this.contentService.getNotes('project', id);
+  async getNotes(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<NoteResponseDto[]> {
+    return this.contentService.getNotes(tenantId, 'project', id);
   }
 
   /**
@@ -635,8 +641,11 @@ export class ProjectController {
     description: 'Files retrieved successfully',
     type: [ContentFileResponseDto],
   })
-  async getFiles(@Param('id', ParseUUIDPipe) id: string): Promise<ContentFileResponseDto[]> {
-    return this.contentService.getFiles('project', id);
+  async getFiles(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ContentFileResponseDto[]> {
+    return this.contentService.getFiles(tenantId, 'project', id);
   }
 
   // ============================================================
@@ -657,8 +666,11 @@ export class ProjectController {
     description: 'Updates retrieved successfully',
     type: [ProjectUpdateResponseDto],
   })
-  async getUpdates(@Param('id', ParseUUIDPipe) id: string): Promise<ProjectUpdateResponseDto[]> {
-    return this.contentService.getProjectUpdates(id);
+  async getUpdates(
+    @CurrentTenant() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ProjectUpdateResponseDto[]> {
+    return this.contentService.getProjectUpdates(tenantId, id);
   }
 
   /**

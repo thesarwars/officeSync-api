@@ -15,8 +15,14 @@ describe('AppController', () => {
   });
 
   describe('root', () => {
-    it('should return "Hello World!"', () => {
-      expect(appController.getHello()).toBe('Hello World!');
+    it('returns the greeting', () => {
+      expect(appController.getHello()).toBe('Hello, wellcome to OfficeSync!');
+    });
+  });
+
+  describe('healthz', () => {
+    it('reports ok', () => {
+      expect(appController.checkHealth()).toMatchObject({ status: 'ok', service: 'health-check' });
     });
   });
 });
