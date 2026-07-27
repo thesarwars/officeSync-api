@@ -171,8 +171,8 @@ export class UserResponseDto {
   @ApiProperty({ description: 'Tenant UUID', nullable: true })
   tenantId: string | null;
 
-  @ApiProperty({ description: 'Microsoft user ID' })
-  msUserId: string;
+  @ApiProperty({ description: 'Microsoft user ID', nullable: true })
+  msUserId: string | null;
 
   @ApiProperty({ description: 'Email address' })
   email: string;
@@ -184,7 +184,7 @@ export class UserResponseDto {
   avatarUrl?: string | null;
 
   @ApiProperty({ description: 'User role', enum: UserRole })
-  role: 'owner' | 'admin' | 'manager' | 'member';
+  role: 'owner' | 'admin' | 'manager' | 'member' | 'guest';
 
   @ApiPropertyOptional({ description: 'Team membership info', type: UserTeamDto, nullable: true })
   team?: UserTeamDto | null;

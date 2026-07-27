@@ -23,7 +23,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "db:reset": "./scripts/reset-db.sh"
+    "db:reset": "./scripts/reset-db.sh",
+    "db:backfill:workspace-members": "ts-node -r tsconfig-paths/register scripts/backfill-workspace-members.ts"
   },
   "dependencies": {
     "@azure/msal-node": "^3.8.0",

@@ -19,6 +19,8 @@ import { UserService } from '../user/user.service';
 import { TenantService } from '../tenant/tenant.service';
 import { InviteService } from '../invite/invite.service';
 import { TeamService } from '../team/team.service';
+import { WorkspaceMemberService } from '../workspace/workspace-member.service';
+import type { WorkspaceRole } from '../workspace/dto/workspace-member.dto';
 import { UserRole } from '../user/dto/user.dto';
 import { TeamMemberRole } from '../team/dto/team.dto';
 import {
@@ -73,6 +75,7 @@ export class AuthService {
     private inviteService: InviteService,
     private teamService: TeamService,
     private storageService: StorageService,
+    private workspaceMemberService: WorkspaceMemberService,
   ) {
     // Initialize MSAL client
     this.redirectUri = this.configService.get<string>('MS_REDIRECT_URI')!;
@@ -269,7 +272,7 @@ export class AuthService {
       if (user) {
         // Existing user: update last seen if tenant is assigned
         if (user.tenantId) {
-          await this.userService.updateLastSeen(user.id, user.tenantId);
+          await this.userService.updateLastSeen(user.id);
         }
         this.logger.log(`Existing user logged in: ${user.id} (${email})`);
       } else {
@@ -293,8 +296,9 @@ export class AuthService {
         await this.userService.updateAvatarById(user.id, avatarUrl);
       }
 
-      // Issue application JWT tokens
-      const jwtTokens = this.generateTokens(user);
+      // Issue application JWT tokens scoped to the active workspace (last-active → owned → first).
+      const active = await this.resolveActiveContext(user.id, user.lastActiveWorkspaceId);
+      const jwtTokens = this.generateTokens(user, active);
 
       // Determine onboarding requirement
       const hasTenant = Boolean(user.tenantId);
@@ -305,6 +309,12 @@ export class AuthService {
       const needsOnboarding = !hasTenant || !isTenantOnboarded;
 
       const userProfile = await this.getUserProfile(user.id);
+      // Keep the returned profile's workspace in sync with the token scope, so the client's
+      // active-workspace indicator matches what the JWT is actually scoped to.
+      if (active) {
+        userProfile.tenantId = active.tenantId;
+        userProfile.role = active.role;
+      }
       const redirectTo = stateData.redirectTo || '/';
       const nextPageUrl = needsOnboarding ? '/onboarding' : redirectTo;
 
@@ -328,20 +338,25 @@ export class AuthService {
   /**
    * Generate JWT access and refresh tokens
    */
-  generateTokens(user: {
-    id: string;
-    tenantId: string | null;
-    email: string;
-    displayName: string;
-    role: string;
-    msUserId: string;
-  }): TokensResponseDto {
+  generateTokens(
+    user: {
+      id: string;
+      tenantId: string | null;
+      email: string;
+      displayName: string;
+      role: string;
+      msUserId: string | null;
+    },
+    active?: { tenantId: string | null; role: string },
+  ): TokensResponseDto {
+    // `active` overrides the workspace baked into the token (from a switch, or the login default
+    // resolved from workspace_members). Absent it, fall back to the user's stored tenant/role.
     const payload: UserPayload = {
       id: user.id,
-      tenantId: user.tenantId,
+      tenantId: active?.tenantId ?? user.tenantId,
       email: user.email,
       displayName: user.displayName,
-      role: user.role,
+      role: active?.role ?? user.role,
       msUserId: user.msUserId,
     };
 
@@ -360,6 +375,18 @@ export class AuthService {
       refreshToken,
       expiresIn: this.parseExpires(this.configService.get('JWT_EXPIRES_IN', '24h')),
     };
+  }
+
+  /**
+   * The workspace to bake into a login/refresh token: the user's last-active one,
+   * else owned, else first membership. undefined when the user has no membership
+   * yet (e.g. pre-onboarding), so the token falls back to their stored values.
+   */
+  private async resolveActiveContext(
+    userId: string,
+    lastActiveWorkspaceId: string | null,
+  ): Promise<{ tenantId: string; role: string } | undefined> {
+    return (await this.workspaceMemberService.resolveActiveWorkspace(userId, lastActiveWorkspaceId)) ?? undefined;
   }
 
   /**
@@ -389,10 +416,16 @@ export class AuthService {
   /**
    * Validate user exists and is active
    */
-  async validateUser(
-    userId: string,
-  ): Promise<
-    | { id: string; tenantId: string | null; email: string; displayName: string; role: string; msUserId: string }
+  async validateUser(userId: string): Promise<
+    | {
+        id: string;
+        tenantId: string | null;
+        email: string;
+        displayName: string;
+        role: string;
+        msUserId: string | null;
+        lastActiveWorkspaceId: string | null;
+      }
     | undefined
   > {
     const user = await this.db.query.users.findFirst({
@@ -459,7 +492,7 @@ export class AuthService {
         throw new UnauthorizedException('User not found');
       }
 
-      return this.generateTokens(user);
+      return this.generateTokens(user, await this.resolveActiveContext(user.id, user.lastActiveWorkspaceId));
     } catch {
       throw new UnauthorizedException('Invalid refresh token');
     }
@@ -506,15 +539,17 @@ export class AuthService {
 
     const isNewUser = !user;
 
-    if (user) {
-      // Ensure user is not already bound to another tenant
-      if (user.tenantId && user.tenantId !== metadata.tenantId) {
-        throw new BadRequestException('User already belongs to another organization');
-      }
+    if (!metadata.tenantId) {
+      throw new BadRequestException('Invitation is missing a workspace');
+    }
+    const targetTenantId = metadata.tenantId;
 
-      // Check if user is already a member of this tenant
-      if (user.tenantId && user.tenantId === metadata.tenantId) {
-        throw new BadRequestException('You are already a member of this organization');
+    // Multi-workspace: a user may belong to several workspaces, so only block a
+    // re-join of the *target* workspace (checked against workspace_members).
+    if (user) {
+      const existingMembership = await this.workspaceMemberService.getMembership(user.id, targetTenantId);
+      if (existingMembership && existingMembership.status === 'active') {
+        throw new BadRequestException('You are already a member of this workspace');
       }
     }
 
@@ -566,6 +601,17 @@ export class AuthService {
         this.logger.log(`New user created via invitation: ${member.id} (${email}), timezone: ${timezone || 'UTC'}`);
       }
 
+      // Record the workspace membership — the source of truth going forward — and land the
+      // invitee in this workspace on their next login.
+      await this.workspaceMemberService.addMember(
+        targetTenantId,
+        member.id,
+        tenantRole as WorkspaceRole,
+        undefined,
+        tx,
+      );
+      await this.userService.setLastActiveWorkspace(member.id, targetTenantId, tx);
+
       // Add user to team if specified
       if (metadata.teamId && teamRole) {
         try {
@@ -598,10 +644,16 @@ export class AuthService {
       await this.userService.updateAvatarById(user.id, avatarUrl);
     }
 
-    // Generate JWT tokens
-    const jwtTokens = this.generateTokens(user);
+    // Scope the just-issued token and the returned profile to the workspace they just joined,
+    // not their stale last-active one (the in-memory user object predates the last-active write).
+    const active = await this.resolveActiveContext(user.id, targetTenantId);
+    const jwtTokens = this.generateTokens(user, active);
 
     const userProfile = await this.getUserProfile(user.id);
+    if (active) {
+      userProfile.tenantId = active.tenantId;
+      userProfile.role = active.role;
+    }
     const nextPageUrl = stateData.redirectTo || '/';
 
     return {

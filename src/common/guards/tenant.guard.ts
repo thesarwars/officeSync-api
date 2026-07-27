@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { UserService } from 'src/modules/user/user.service';
+import { WorkspaceMemberService } from '../../modules/workspace/workspace-member.service';
 import { JwtPayload } from '../interfaces/jwt-payload.interface';
 
 /**
@@ -27,6 +28,7 @@ export class TenantGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly userService: UserService,
+    private readonly workspaceMemberService: WorkspaceMemberService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -47,7 +49,9 @@ export class TenantGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest<{ user?: JwtPayload; tenantId?: string }>();
+    const request = context
+      .switchToHttp()
+      .getRequest<{ user?: JwtPayload; tenantId?: string; workspaceRole?: string | null }>();
     const user = request.user as JwtPayload;
 
     // Ensure user is authenticated
@@ -75,6 +79,17 @@ export class TenantGuard implements CanActivate {
 
     // Attach tenantId to request for downstream services
     request.tenantId = user.tenantId;
+
+    // A user who left / was removed from the active workspace must lose access on their next
+    // request (STORY-011). Verify active membership, not just that a tenantId is present. Cache
+    // the role so RolesGuard (which runs next) reuses it instead of re-querying.
+    const membership = await this.workspaceMemberService.getMembership(user.id, user.tenantId);
+    if (!membership || membership.status !== 'active') {
+      this.logger.warn(`TenantGuard blocked: user ${user.id} is not an active member of ${user.tenantId}`);
+      throw new ForbiddenException('You are not an active member of this workspace.');
+    }
+    request.workspaceRole = membership.role;
+
     this.logger.debug(`TenantGuard passed: tenantId=${user.tenantId}`);
 
     return true;

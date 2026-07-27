@@ -22,6 +22,7 @@ import {
   tasks,
   tenants,
   users,
+  workspaceMembers,
 } from '../../../src/schema';
 import type { TestUserPayload } from './test-app';
 
@@ -54,10 +55,21 @@ export async function createUser(db: Database, tenantId: string | null, override
   return row;
 }
 
-/** A tenant plus a user in it — the usual starting point for a tenancy test. */
+/**
+ * A tenant plus a user in it — the usual starting point for a tenancy test. The user is registered
+ * as an active workspace member (mirroring the real world post-backfill), so TenantGuard's
+ * active-membership check passes.
+ */
 export async function createTenantWithUser(db: Database, overrides: Partial<Insert<typeof users>> = {}) {
   const tenant = await createTenant(db);
   const user = await createUser(db, tenant.id, overrides);
+  await db.insert(workspaceMembers).values({
+    tenantId: tenant.id,
+    userId: user.id,
+    role: user.role,
+    status: 'active',
+    joinedAt: new Date(),
+  });
   return { tenant, user, auth: toPayload(user) };
 }
 
@@ -68,7 +80,7 @@ export function toPayload(user: {
   email: string;
   displayName: string;
   role: string;
-  msUserId: string;
+  msUserId: string | null;
 }): TestUserPayload {
   return {
     id: user.id,

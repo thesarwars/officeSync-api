@@ -12,6 +12,9 @@ export * from './modules/user/schema/user.schema';
 // Team schemas
 export * from './modules/team/schema/team.schema';
 
+// Workspace schemas
+export * from './modules/workspace/schema/workspace-member.schema';
+
 // Invite schemas
 export * from './modules/invite/schema/invite.schema';
 
