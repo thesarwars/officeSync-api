@@ -1,0 +1,2 @@
+ALTER TABLE "billing_history" ADD COLUMN "stripe_event_id" text;--> statement-breakpoint
+ALTER TABLE "billing_history" ADD CONSTRAINT "billing_history_stripe_event_id_unique" UNIQUE("stripe_event_id");

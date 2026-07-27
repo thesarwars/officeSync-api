@@ -1,19 +1,40 @@
-import { Controller, Get } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
-import { eq, and, isNull, asc } from 'drizzle-orm';
+import { eq, and, isNull, asc, desc } from 'drizzle-orm';
+import type { RawBodyRequest } from '@nestjs/common';
+import type { Request } from 'express';
+import type Stripe from 'stripe';
 
 import { Inject } from '@nestjs/common';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
-import { CurrentTenant } from '../../common/decorators';
-import { plans } from './schema/billing.schema';
+import { CurrentTenant, Public, Roles } from '../../common/decorators';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { plans, invoices } from './schema/billing.schema';
 import { BillingService } from './billing.service';
 import { EntitlementsService, type UsageSnapshot } from './entitlements.service';
+import { StripeService } from './stripe.service';
+import { WebhookService } from './webhook.service';
+import { CreateCheckoutDto } from './dto/create-checkout.dto';
 
 /**
  * Billing reads (EPIC-03, STORY-022): the active workspace's plan, its usage
- * vs limits, and the plan catalog. Thin reads over EntitlementsService + plans;
- * the checkout/upgrade action itself is EPIC-04. All tenant-scoped by the JWT.
+ * vs limits, and the plan catalog. Also owns the EPIC-04 Stripe actions —
+ * checkout, billing portal, invoice history, and the webhook that keeps
+ * `subscriptions`/`invoices` in sync with Stripe. All tenant-scoped by the JWT
+ * except the webhook, which Stripe calls unauthenticated and verifies by
+ * signature instead.
  */
 @ApiTags('Billing')
 @ApiBearerAuth()
@@ -23,6 +44,8 @@ export class BillingController {
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     private readonly billingService: BillingService,
     private readonly entitlements: EntitlementsService,
+    private readonly stripeService: StripeService,
+    private readonly webhookService: WebhookService,
   ) {}
 
   @Get('subscription')
@@ -79,5 +102,119 @@ export class BillingController {
       .from(plans)
       .where(and(eq(plans.active, true), isNull(plans.deletedAt)))
       .orderBy(asc(plans.priceAmount));
+  }
+
+  @Post('checkout')
+  @UseGuards(RolesGuard)
+  @Roles('owner')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Start a Stripe Checkout session (STORY-023)',
+    description: 'Upgrades the workspace to Pro or Business via a hosted Stripe Checkout session. Owner only.',
+  })
+  @ApiResponse({ status: 200, description: 'Checkout session URL' })
+  @ApiResponse({ status: 400, description: 'Unknown plan, or the plan has no Stripe price for that interval' })
+  @ApiResponse({ status: 403, description: 'Caller is not the workspace owner' })
+  async createCheckoutSession(
+    @CurrentTenant() tenantId: string,
+    @Body() dto: CreateCheckoutDto,
+  ): Promise<{ url: string }> {
+    const [plan] = await this.db
+      .select()
+      .from(plans)
+      .where(and(eq(plans.code, dto.planCode), eq(plans.active, true), isNull(plans.deletedAt)))
+      .limit(1);
+
+    if (!plan) {
+      throw new BadRequestException(`Unknown plan: ${dto.planCode}`);
+    }
+
+    const priceId = dto.interval === 'month' ? plan.stripePriceIdMonthly : plan.stripePriceIdYearly;
+    if (!priceId) {
+      throw new BadRequestException(
+        `Plan '${dto.planCode}' has no Stripe price configured for interval '${dto.interval}'`,
+      );
+    }
+
+    const customerId = await this.stripeService.getOrCreateCustomer(tenantId);
+    const url = await this.stripeService.createCheckoutSession({ tenantId, customerId, priceId });
+    return { url };
+  }
+
+  @Post('portal')
+  @UseGuards(RolesGuard)
+  @Roles('owner')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Start a Stripe Billing Portal session (STORY-026)',
+    description: "Lets the workspace owner manage their payment method/subscription in Stripe's hosted portal.",
+  })
+  @ApiResponse({ status: 200, description: 'Billing portal session URL' })
+  @ApiResponse({ status: 403, description: 'Caller is not the workspace owner' })
+  async createPortalSession(@CurrentTenant() tenantId: string): Promise<{ url: string }> {
+    const customerId = await this.stripeService.getOrCreateCustomer(tenantId);
+    const url = await this.stripeService.createPortalSession({ customerId });
+    return { url };
+  }
+
+  @Get('invoices')
+  @UseGuards(RolesGuard)
+  @Roles('owner', 'admin')
+  @ApiOperation({
+    summary: 'Invoice history (STORY-025)',
+    description: "The workspace's Stripe invoices, most recent first.",
+  })
+  @ApiResponse({ status: 200, description: 'Invoice list' })
+  @ApiResponse({ status: 403, description: 'Caller is not an owner/admin of the workspace' })
+  async getInvoices(@CurrentTenant() tenantId: string) {
+    return this.db
+      .select({
+        id: invoices.id,
+        amountDue: invoices.amountDue,
+        amountPaid: invoices.amountPaid,
+        currency: invoices.currency,
+        status: invoices.status,
+        billingReason: invoices.billingReason,
+        hostedInvoiceUrl: invoices.hostedInvoiceUrl,
+        invoicePdfUrl: invoices.invoicePdfUrl,
+        paidAt: invoices.paidAt,
+        createdAt: invoices.createdAt,
+      })
+      .from(invoices)
+      .where(and(eq(invoices.tenantId, tenantId), isNull(invoices.deletedAt)))
+      .orderBy(desc(invoices.createdAt));
+  }
+
+  @Public()
+  @Post('webhook')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Stripe webhook (STORY-024)',
+    description:
+      'Receives and applies Stripe billing events. Unauthenticated (Stripe cannot send a bearer token) — ' +
+      'verified instead by the `Stripe-Signature` header against STRIPE_WEBHOOK_SECRET.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Event verified and applied (or already-processed / tenant-less, and skipped)',
+  })
+  @ApiResponse({ status: 400, description: 'Missing or invalid Stripe-Signature' })
+  async handleWebhook(
+    @Req() req: RawBodyRequest<Request>,
+    @Headers('stripe-signature') signature: string,
+  ): Promise<{ received: boolean }> {
+    if (!req.rawBody || !signature) {
+      throw new BadRequestException('Invalid signature');
+    }
+
+    let event: Stripe.Event;
+    try {
+      event = this.stripeService.constructEvent(req.rawBody, signature);
+    } catch {
+      throw new BadRequestException('Invalid signature');
+    }
+
+    await this.webhookService.handleEvent(event);
+    return { received: true };
   }
 }
