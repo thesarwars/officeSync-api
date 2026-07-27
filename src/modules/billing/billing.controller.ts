@@ -11,7 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
-import { eq, and, isNull, asc, desc } from 'drizzle-orm';
+import { eq, and, isNull, isNotNull, desc, sql } from 'drizzle-orm';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import type Stripe from 'stripe';
@@ -96,12 +96,23 @@ export class BillingController {
         name: plans.name,
         priceAmount: plans.priceAmount,
         priceAmountYearly: plans.priceAmountYearly,
+        discountPercent: plans.discountPercent,
         currency: plans.currency,
         limits: plans.limits,
       })
       .from(plans)
-      .where(and(eq(plans.active, true), isNull(plans.deletedAt)))
-      .orderBy(asc(plans.priceAmount));
+      // Only offer plans that are active, not deleted, AND carry a limits set —
+      // an active plan with a null `limits` jsonb (e.g. the legacy internal
+      // 'trial' plan) can neither drive a card nor enforce entitlements, so it
+      // must never appear in the upgrade catalog.
+      .where(and(eq(plans.active, true), isNull(plans.deletedAt), isNotNull(plans.limits)))
+      // Explicit tier order (free → pro → business → enterprise). Ordering by
+      // price alone ties Free and Enterprise (both $0) and lets Enterprise sort
+      // to the front; the card layout wants the ladder low→high with the
+      // custom/negotiated tier last. Unknown codes sort after the known ladder.
+      .orderBy(
+        sql`case ${plans.code} when 'free' then 0 when 'pro' then 1 when 'business' then 2 when 'enterprise' then 3 else 4 end`,
+      );
   }
 
   @Post('checkout')

@@ -18,8 +18,9 @@ import { STRIPE_API_VERSION } from '../src/modules/billing/stripe.constants';
  * price is keyed by a stable `lookup_key` (`<planCode>_<interval>ly`) so
  * re-running never creates duplicate prices. Free/Enterprise are out of
  * scope — Free has no Stripe price, Enterprise is negotiated out-of-band via
- * `subscriptions.limits_override`. Business has no yearly price because the
- * STORY-018 seed leaves `priceAmountYearly` null for it.
+ * `subscriptions.limits_override`. Pro and Business each get a monthly AND a
+ * yearly price; any interval whose `priceAmount*` column is null on the plan
+ * row is skipped (so this stays correct if a plan drops a yearly price).
  */
 interface PriceSeed {
   planCode: string;
@@ -32,6 +33,7 @@ const PRICE_SEEDS: PriceSeed[] = [
   { planCode: 'pro', interval: 'month', lookupKey: 'pro_monthly', amountField: 'priceAmount' },
   { planCode: 'pro', interval: 'year', lookupKey: 'pro_yearly', amountField: 'priceAmountYearly' },
   { planCode: 'business', interval: 'month', lookupKey: 'business_monthly', amountField: 'priceAmount' },
+  { planCode: 'business', interval: 'year', lookupKey: 'business_yearly', amountField: 'priceAmountYearly' },
 ];
 
 async function getOrCreateProductId(stripe: Stripe, plan: Plan): Promise<string> {

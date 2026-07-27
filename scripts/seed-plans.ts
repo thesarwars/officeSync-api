@@ -18,6 +18,13 @@ import { FREE_LIMITS } from '../src/modules/billing/plan-limits.constants';
  */
 const GB = 1024 * 1024 * 1024;
 
+/**
+ * Yearly price = 15% off twelve months at the monthly rate (rounded to the
+ * nearest cent). Keeps the yearly figure a deterministic function of the
+ * monthly price so the two never drift, and matches what the plan cards show.
+ */
+const yearly = (monthlyCents: number): number => Math.round(monthlyCents * 12 * 0.85);
+
 interface PlanSeed {
   code: string;
   name: string;
@@ -39,7 +46,7 @@ export const PLAN_SEEDS: PlanSeed[] = [
     code: 'pro',
     name: 'Pro',
     priceAmount: 1000,
-    priceAmountYearly: 11000,
+    priceAmountYearly: yearly(1000), // $102/yr (15% off 12× monthly)
     limits: {
       maxUsers: 10,
       maxProjects: 10,
@@ -58,7 +65,7 @@ export const PLAN_SEEDS: PlanSeed[] = [
     code: 'business',
     name: 'Business',
     priceAmount: 2500,
-    priceAmountYearly: null,
+    priceAmountYearly: yearly(2500), // $255/yr (15% off 12× monthly)
     limits: {
       maxUsers: null,
       maxProjects: null,
