@@ -11,6 +11,7 @@ export type PlanLimits = {
   maxUsers: number | null;
   maxProjects: number | null;
   maxTasks: number | null;
+  maxGuestsTotal: number | null; // workspace-wide guest cap; null = unlimited
   maxGuestsPerProject: number | null;
   storageBytes: number | null;
   historyDays: number | null; // null = unlimited history
