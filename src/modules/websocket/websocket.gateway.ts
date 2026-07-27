@@ -20,6 +20,7 @@ import { RoomService } from './services/room.service';
 import { PresenceStatus, PresenceEventDto } from './dto/websocket-event.dto';
 import { GuestAccessService } from '../guest/guest-access.service';
 import { GuestScopeResolver } from '../guest/guest-scope-resolver.service';
+import { WorkspaceMemberService } from '../workspace/workspace-member.service';
 
 /**
  * WebSocket Gateway
@@ -47,17 +48,31 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
     private readonly roomService: RoomService,
     private readonly guestAccess: GuestAccessService,
     private readonly guestScopeResolver: GuestScopeResolver,
+    private readonly workspaceMemberService: WorkspaceMemberService,
   ) {}
 
   /**
-   * Guests may only subscribe to a project realtime room they hold access to.
-   * The HTTP GuestScopeGuard never runs for WebSocket messages, so the same
-   * project-scope rule is enforced here — checked live against guest_project_access
-   * so a revoked grant takes effect immediately, not at token expiry. Returns true
-   * for every non-guest role (broader gateway authz is out of this story's scope).
+   * The socket's role in its active workspace, resolved LIVE from
+   * workspace_members — not the JWT claim frozen at connect. This keeps the WS
+   * path aligned with the HTTP guards (TenantGuard/RolesGuard/GuestScopeGuard),
+   * which all read the live per-workspace role, so a member demoted to guest or
+   * removed mid-session loses access on their next action rather than at token
+   * expiry (up to 24h later). Null = no active membership.
    */
-  private async guestMayAccessProject(user: { id: string; tenantId: string; role?: string }, projectId?: string) {
-    if (user.role !== 'guest') return true;
+  private liveRole(user: { id: string; tenantId: string }) {
+    return this.workspaceMemberService.getRole(user.id, user.tenantId);
+  }
+
+  /**
+   * Whether the socket may access a project's realtime room. A non-member is
+   * denied; a full member may; a guest only for a project in their (live)
+   * guest_project_access set. Uses the live role + live grant so demotion and
+   * revocation take effect immediately.
+   */
+  private async socketMayAccessProject(user: { id: string; tenantId: string }, projectId?: string) {
+    const role = await this.liveRole(user);
+    if (!role) return false; // removed / no longer an active member of this workspace
+    if (role !== 'guest') return true;
     if (!projectId) return false;
     return this.guestAccess.canAccessProject(user.id, user.tenantId, projectId);
   }
@@ -98,8 +113,10 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
       // Guests are project-scoped and must not receive workspace-wide presence /
       // broadcasts, so they do not join the tenant room and are not published as
       // present. They still join their user room and subscribe to granted
-      // project/task rooms (scope-checked in the subscribe handlers).
-      const isGuest = user.role === 'guest';
+      // project/task rooms (scope-checked in the subscribe handlers). Role is
+      // resolved LIVE from workspace_members, not the JWT claim, to match the
+      // HTTP guards.
+      const isGuest = (await this.liveRole(user)) === 'guest';
 
       // Join user-specific room; tenant-wide room only for non-guests.
       await this.roomService.joinUserRoom(client, user.id);
@@ -212,7 +229,8 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
       return { error: 'Unauthorized' };
     }
 
-    if (!(await this.guestMayAccessProject(user, data.projectId))) {
+    // Live check: a removed member is denied, a guest is scoped to their grants.
+    if (!(await this.socketMayAccessProject(user, data.projectId))) {
       return { error: 'Forbidden' };
     }
 
@@ -239,9 +257,14 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
       return { error: 'Unauthorized' };
     }
 
-    if (user.role === 'guest') {
+    // Live role: a removed member is denied; a guest is scoped to the task's project.
+    const role = await this.liveRole(user);
+    if (!role) {
+      return { error: 'Forbidden' };
+    }
+    if (role === 'guest') {
       const projectId = await this.guestScopeResolver.projectIdForTask(data.taskId, user.tenantId);
-      if (!(await this.guestMayAccessProject(user, projectId ?? undefined))) {
+      if (!projectId || !(await this.guestAccess.canAccessProject(user.id, user.tenantId, projectId))) {
         return { error: 'Forbidden' };
       }
     }
@@ -269,8 +292,10 @@ export class AppWebSocketGateway implements OnGatewayInit, OnGatewayConnection, 
       return { error: 'Unauthorized' };
     }
 
-    // Guests may not enumerate the workspace's online members.
-    if (user.role === 'guest') {
+    // Guests (or non-members) may not enumerate the workspace's online members.
+    // Live role, not the frozen JWT claim.
+    const role = await this.liveRole(user);
+    if (role !== 'owner' && role !== 'admin' && role !== 'manager' && role !== 'member') {
       return { onlineUsers: [] };
     }
 

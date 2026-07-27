@@ -17,6 +17,7 @@ import { tasks } from '../task/schema/task.schema';
 import { teamMembers, teams } from '../team/schema/team.schema';
 import { WorkspaceMemberService, type WorkspaceUserRow } from '../workspace/workspace-member.service';
 import type { WorkspaceMember } from '../workspace/schema/workspace-member.schema';
+import { EntitlementsService } from '../billing/entitlements.service';
 
 /**
  * A user as seen from inside one workspace.
@@ -43,6 +44,7 @@ export class UserService {
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     private readonly logger: Logger,
     private readonly workspaceMemberService: WorkspaceMemberService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   /** Collapse a (user, membership) pair into the workspace's view of that user. */
@@ -139,7 +141,7 @@ export class UserService {
     this.logger.log(`Updating user: ${userId} in tenant: ${tenantId}`);
 
     // Verify the target holds a membership in this workspace
-    await this.findByIdOrFail(userId, tenantId);
+    const target = await this.findByIdOrFail(userId, tenantId);
 
     // Check if trying to update role without proper permissions
     if (updateDto.role && currentUserRole !== UserRole.OWNER && currentUserRole !== UserRole.ADMIN) {
@@ -151,6 +153,11 @@ export class UserService {
     const { role, ...profile } = updateDto;
 
     if (role) {
+      // Promoting a guest (0 seats) to a non-guest role consumes a member seat —
+      // enforce the plan cap here too, not just at invite-accept (EPIC-03).
+      if (target.role === 'guest') {
+        await this.entitlements.assertCanCreate(tenantId, 'user');
+      }
       await this.workspaceMemberService.setRole(tenantId, userId, role);
     }
 

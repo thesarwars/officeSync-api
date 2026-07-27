@@ -16,6 +16,7 @@ import { users } from '../user/schema/user.schema';
 import { ACTIVITY_LOGGER_QUEUE } from '../../core/queue/queue.module';
 import { ACTIVITY_JOB_TYPES } from '../../core/queue/queues';
 import { buildActivityData } from './activity.helper';
+import { EntitlementsService } from '../billing/entitlements.service';
 
 /**
  * Activity Service
@@ -29,6 +30,7 @@ export class ActivityService {
   constructor(
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     @Inject(ACTIVITY_LOGGER_QUEUE) private readonly activityQueue: Queue,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   /**
@@ -131,11 +133,17 @@ export class ActivityService {
       isNull(activities.deletedAt),
     ];
 
+    // History window (EPIC-03): hide activity older than the plan's cutoff.
+    const cutoff = await this.entitlements.getHistoryCutoff(tenantId);
+    if (cutoff) {
+      conditions.push(gte(activities.createdAt, cutoff));
+    }
+
     // Hard cap the visible action set (guest carve-out), intersected with any caller filter.
     const effectiveActions =
       allowedActions && actionTypes && actionTypes.length > 0
         ? actionTypes.filter((a) => allowedActions.includes(a))
-        : allowedActions ?? actionTypes;
+        : (allowedActions ?? actionTypes);
 
     if (effectiveActions && effectiveActions.length > 0) {
       conditions.push(inArray(activities.action, effectiveActions));

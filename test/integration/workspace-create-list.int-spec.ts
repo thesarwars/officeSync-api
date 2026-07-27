@@ -4,6 +4,7 @@ import request from 'supertest';
 import { eq } from 'drizzle-orm';
 
 import { WorkspaceMemberService } from '../../src/modules/workspace/workspace-member.service';
+import { EntitlementsService } from '../../src/modules/billing/entitlements.service';
 import { tenants, users, workspaceMembers, type WorkspaceMember } from '../../src/schema';
 import type { WorkspaceListItemDto } from '../../src/modules/workspace/dto/workspace.dto';
 import { createTenant, createUser } from './setup/factories';
@@ -79,6 +80,12 @@ describe('STORY-010 create + list workspaces', () => {
       expect(await service.getRole(user.id, created.id)).toBe('owner');
       const [row] = await ctx.db.select().from(users).where(eq(users.id, user.id));
       expect(row.lastActiveWorkspaceId).toBe(created.id);
+
+      // The created workspace is provisioned with a trial subscription (EPIC-03
+      // consistency), so it resolves to real trial limits, not a bare Free.
+      const limits = await ctx.app.get(EntitlementsService).getLimits(created.id);
+      expect(limits.guestsEnabled).toBe(true);
+      expect(limits.maxProjects).toBe(10);
 
       // Appears in GET /workspaces alongside the existing membership.
       const list = await request(ctx.server)

@@ -18,6 +18,8 @@ import { EnvironmentVariables } from '../../config/env.validation';
 import { v4 as uuidv4 } from 'uuid';
 import { extname } from 'path';
 import * as mime from 'mime-types';
+import { EntitlementsService } from '../billing/entitlements.service';
+import { pushHistoryCutoff } from '../billing/history-cutoff.util';
 
 /**
  * File service handling file management operations
@@ -32,6 +34,7 @@ export class FileService {
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     private readonly storageService: StorageService,
     private readonly configService: ConfigService<EnvironmentVariables>,
+    private readonly entitlements: EntitlementsService,
   ) {
     this.maxFileSize = this.configService.get('STORAGE_MAX_FILE_SIZE', { infer: true }) || 104857600;
     const allowedTypesStr = this.configService.get('STORAGE_ALLOWED_MIME_TYPES', { infer: true });
@@ -62,6 +65,9 @@ export class FileService {
     if (this.allowedMimeTypes && !this.allowedMimeTypes.includes(file.mimetype)) {
       throw new BadRequestException(`File type ${file.mimetype} is not allowed`);
     }
+
+    // Plan storage limit (EPIC-03): reject before pushing bytes to storage.
+    await this.entitlements.assertStorageAvailable(tenantId, file.size);
 
     // Determine bucket based on source
     const bucket = this.getBucketName(source);
@@ -137,6 +143,9 @@ export class FileService {
 
     // Build filter conditions
     const conditions = [eq(files.tenantId, tenantId), isNull(files.deletedAt)];
+
+    // History window (EPIC-03): hide files older than the plan's cutoff.
+    pushHistoryCutoff(conditions, files.createdAt, await this.entitlements.getHistoryCutoff(tenantId));
 
     if (projectId) {
       conditions.push(eq(files.projectId, projectId));

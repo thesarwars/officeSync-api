@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, ConflictException, Inject } from '@nestjs/common';
+import { EntitlementsService } from '../billing/entitlements.service';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { eq, and, isNull } from 'drizzle-orm';
 import * as schema from '../../schema';
@@ -28,7 +29,10 @@ import {
 
 @Injectable()
 export class SettingsService {
-  constructor(@Inject(DRIZZLE_CLIENT) private readonly db: NodePgDatabase<typeof schema>) {}
+  constructor(
+    @Inject(DRIZZLE_CLIENT) private readonly db: NodePgDatabase<typeof schema>,
+    private readonly entitlements: EntitlementsService,
+  ) {}
 
   /**
    * ==========================================
@@ -66,7 +70,11 @@ export class SettingsService {
     };
   }
 
-  async updateProfileSettings(userId: string, dto: UpdateProfileSettingsDto) {
+  async updateProfileSettings(userId: string, tenantId: string, dto: UpdateProfileSettingsDto) {
+    // Feature gate (EPIC-03): a custom email signature is a paid feature.
+    if (dto.signature) {
+      await this.entitlements.assertFeature(tenantId, 'emailSignature');
+    }
     // Update user table fields
     if (dto.displayName || dto.avatarUrl) {
       await this.db

@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, BadRequestException, Inject, Logger } from '@nestjs/common';
+import { EntitlementsService } from '../billing/entitlements.service';
 import { eq, and, isNull, inArray } from 'drizzle-orm';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
@@ -31,7 +32,10 @@ import {
 export class GanttService {
   private readonly logger = new Logger(GanttService.name);
 
-  constructor(@Inject(DRIZZLE_CLIENT) private readonly db: Database) {}
+  constructor(
+    @Inject(DRIZZLE_CLIENT) private readonly db: Database,
+    private readonly entitlements: EntitlementsService,
+  ) {}
 
   /**
    * Verify that a project exists and belongs to the tenant
@@ -79,6 +83,9 @@ export class GanttService {
    */
   async getGanttData(tenantId: string, projectId: string): Promise<GanttChartResponseDto> {
     this.logger.log(`Getting gantt data for project: ${projectId}`);
+
+    // Feature gate (EPIC-03): the gantt view is plan-controlled via ganttEnabled.
+    await this.entitlements.assertFeature(tenantId, 'ganttEnabled');
 
     // Fetch project with status details
     const [projectData] = await this.db
@@ -403,6 +410,9 @@ export class GanttService {
    */
   async getTaskGanttData(tenantId: string, taskId: string): Promise<TaskGanttChartResponseDto> {
     this.logger.log(`Getting gantt data for task: ${taskId}`);
+
+    // Feature gate (EPIC-03): the gantt view is plan-controlled via ganttEnabled.
+    await this.entitlements.assertFeature(tenantId, 'ganttEnabled');
 
     // Get task details with status
     const [taskData] = await this.db

@@ -57,7 +57,7 @@ export class SettingsController {
     @CurrentUser() user: JwtPayload,
     @Body() dto: UpdateProfileSettingsDto,
   ): Promise<ProfileSettingsResponseDto> {
-    return this.service.updateProfileSettings(user.id, dto);
+    return this.service.updateProfileSettings(user.id, user.tenantId, dto);
   }
 
   /**

@@ -32,6 +32,8 @@ import { projectUpdateTypes } from '../settings/schema/settings.schema';
 import { TimelineLoggerService } from '../project/timeline-logger.service';
 import { projects } from '../project/schema/project.schema';
 import { tasks } from '../task/schema/task.schema';
+import { EntitlementsService } from '../billing/entitlements.service';
+import { historyCutoff } from '../billing/history-cutoff.util';
 
 /**
  * Content Service
@@ -43,6 +45,7 @@ export class ContentService {
     @Inject(DRIZZLE_CLIENT) private readonly db: Database,
     @Inject(forwardRef(() => TimelineLoggerService))
     private readonly timelineLogger: TimelineLoggerService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   /**
@@ -135,10 +138,19 @@ export class ContentService {
   ): Promise<CommentResponseDto[]> {
     await this.verifyParentInTenant(entityType, entityId, tenantId);
 
+    // History window (EPIC-03): hide content older than the plan's cutoff.
+    const cutoff = await this.entitlements.getHistoryCutoff(tenantId);
     const result = await this.db
       .select()
       .from(comments)
-      .where(and(eq(comments.entityType, entityType), eq(comments.entityId, entityId), isNull(comments.deletedAt)))
+      .where(
+        and(
+          eq(comments.entityType, entityType),
+          eq(comments.entityId, entityId),
+          isNull(comments.deletedAt),
+          historyCutoff(comments.createdAt, cutoff),
+        ),
+      )
       .orderBy(desc(comments.createdAt));
 
     if (result.length === 0) {
@@ -283,10 +295,18 @@ export class ContentService {
   async getNotes(tenantId: string, entityType: 'project' | 'task', entityId: string): Promise<NoteResponseDto[]> {
     await this.verifyParentInTenant(entityType, entityId, tenantId);
 
+    const cutoff = await this.entitlements.getHistoryCutoff(tenantId);
     const result = await this.db
       .select()
       .from(notes)
-      .where(and(eq(notes.entityType, entityType), eq(notes.entityId, entityId), isNull(notes.deletedAt)))
+      .where(
+        and(
+          eq(notes.entityType, entityType),
+          eq(notes.entityId, entityId),
+          isNull(notes.deletedAt),
+          historyCutoff(notes.createdAt, cutoff),
+        ),
+      )
       .orderBy(desc(notes.createdAt));
 
     return Promise.all(result.map((note) => this.transformNoteToDto(note)));
@@ -360,6 +380,9 @@ export class ContentService {
     chatId: string | null,
     uploadDto: UploadFileDto,
   ): Promise<ContentFileResponseDto> {
+    // Plan storage limit (EPIC-03) — this is the second files-insert path.
+    await this.entitlements.assertStorageAvailable(tenantId, uploadDto.sizeBytes);
+
     const [file] = await this.db
       .insert(files)
       .values({
@@ -401,10 +424,11 @@ export class ContentService {
 
     const condition = source === 'project' ? eq(files.projectId, entityId) : eq(files.taskId, entityId);
 
+    const cutoff = await this.entitlements.getHistoryCutoff(tenantId);
     const result = await this.db
       .select()
       .from(files)
-      .where(and(condition, eq(files.tenantId, tenantId), isNull(files.deletedAt)))
+      .where(and(condition, eq(files.tenantId, tenantId), isNull(files.deletedAt), historyCutoff(files.createdAt, cutoff)))
       .orderBy(desc(files.createdAt));
 
     return Promise.all(result.map((file) => this.transformFileToDto(file)));
@@ -488,10 +512,17 @@ export class ContentService {
   async getProjectUpdates(tenantId: string, projectId: string): Promise<ProjectUpdateResponseDto[]> {
     await this.verifyParentInTenant('project', projectId, tenantId);
 
+    const cutoff = await this.entitlements.getHistoryCutoff(tenantId);
     const result = await this.db
       .select()
       .from(projectUpdates)
-      .where(and(eq(projectUpdates.projectId, projectId), isNull(projectUpdates.deletedAt)))
+      .where(
+        and(
+          eq(projectUpdates.projectId, projectId),
+          isNull(projectUpdates.deletedAt),
+          historyCutoff(projectUpdates.createdAt, cutoff),
+        ),
+      )
       .orderBy(desc(projectUpdates.createdAt));
 
     return Promise.all(result.map((update) => this.transformProjectUpdateToDto(update)));

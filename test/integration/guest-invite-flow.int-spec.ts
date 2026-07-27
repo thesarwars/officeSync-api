@@ -9,7 +9,7 @@ import { WorkspaceMemberService } from '../../src/modules/workspace/workspace-me
 import { MailerService } from '../../src/modules/mailer/mailer.service';
 import { UserRole } from '../../src/modules/user/dto/user.dto';
 import { users, workspaceMembers } from '../../src/schema';
-import { createProject, createTenant, createUser } from './setup/factories';
+import { createProject, createTenant, createUser, subscribeTenant } from './setup/factories';
 import {
   accessTokenFor,
   body,
@@ -65,6 +65,8 @@ describe('STORY-016 guest invite flow', () => {
 
   async function workspace() {
     const tenant = await createTenant(ctx.db);
+    // Guests require a plan with guestsEnabled (EPIC-03) — put the workspace on Pro.
+    await subscribeTenant(ctx.db, tenant.id, 'pro');
     const owner = await createUser(ctx.db, tenant.id, { role: 'owner' });
     await ctx.db
       .insert(workspaceMembers)

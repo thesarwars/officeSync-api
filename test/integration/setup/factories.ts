@@ -6,17 +6,20 @@
  * exercise. Every factory returns the inserted row.
  */
 import { randomUUID } from 'crypto';
+import { eq } from 'drizzle-orm';
 
 import type { Database } from '../../../src/core/db';
 import {
   comments,
   files,
   notes,
+  plans,
   projectLabels,
   projectLabelToggles,
   projects,
   projectUpdates,
   projectUpdateTypes,
+  subscriptions,
   taskLabels,
   taskLabelToggles,
   tasks,
@@ -24,6 +27,7 @@ import {
   users,
   workspaceMembers,
 } from '../../../src/schema';
+import { seedPlans } from '../../../scripts/seed-plans';
 import type { TestUserPayload } from './test-app';
 
 /** Monotonic suffix so unique columns (email, ms_user_id) never collide. */
@@ -31,6 +35,22 @@ let seq = 0;
 const uniq = (prefix: string): string => `${prefix}-${++seq}-${randomUUID().slice(0, 8)}`;
 
 type Insert<T extends { $inferInsert: unknown }> = T['$inferInsert'];
+
+/**
+ * Put a tenant on a plan (EPIC-03). Seeds the four plans (idempotent) and
+ * inserts an active subscription for `code` (default 'pro', which enables guests
+ * and the paid features). Without a subscription a workspace resolves to Free.
+ */
+export async function subscribeTenant(db: Database, tenantId: string, code: string = 'pro') {
+  await seedPlans(db);
+  const [plan] = await db.select().from(plans).where(eq(plans.code, code));
+  const [row] = await db
+    .insert(subscriptions)
+    .values({ tenantId, planId: plan.id, status: 'active' })
+    .onConflictDoUpdate({ target: subscriptions.tenantId, set: { planId: plan.id, status: 'active', deletedAt: null } })
+    .returning();
+  return row;
+}
 
 export async function createTenant(db: Database, overrides: Partial<Insert<typeof tenants>> = {}) {
   const [row] = await db

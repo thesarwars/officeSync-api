@@ -36,6 +36,7 @@ import {
 import type { AuthenticationResult, Configuration } from '@azure/msal-node';
 import { TokenService } from '../token/token.service';
 import { StorageService } from '../file/storage.service';
+import { EntitlementsService } from '../billing/entitlements.service';
 
 /**
  * State data structure for OAuth flow
@@ -78,6 +79,7 @@ export class AuthService {
     private teamService: TeamService,
     private storageService: StorageService,
     private workspaceMemberService: WorkspaceMemberService,
+    private entitlements: EntitlementsService,
   ) {
     // Initialize MSAL client
     this.redirectUri = this.configService.get<string>('MS_REDIRECT_URI')!;
@@ -636,6 +638,11 @@ export class AuthService {
         );
         this.logger.log(`New user created via invitation: ${member.id} (${email}), timezone: ${timezone || 'UTC'}`);
       }
+
+      // Plan seat limit (EPIC-03): a member invite accept consumes a seat — block
+      // it when the workspace is at maxUsers. Guests are provisioned via a
+      // separate path and are excluded from the seat count.
+      await this.entitlements.assertCanCreate(targetTenantId, 'user');
 
       // Record the workspace membership — the source of truth going forward — and land the
       // invitee in this workspace on their next login.

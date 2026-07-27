@@ -4,6 +4,7 @@ import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database, DbExecutor, DbTransaction } from '../../core/db';
 import { Logger } from 'nestjs-pino';
 import { subscriptions, plans, Subscription } from './schema/billing.schema';
+import { TRIAL_LIMITS } from './plan-limits.constants';
 @Injectable()
 export class BillingService {
   constructor(
@@ -23,14 +24,16 @@ export class BillingService {
     const trialEndDate = new Date();
     trialEndDate.setDate(trialEndDate.getDate() + 30); // 30 days trial
 
-    // Get or create a default trial plan
+    // Get or create the trial plan. It carries real (Pro-equivalent) limits so a
+    // new workspace gets a genuine trial instead of silently resolving to Free,
+    // and is kept inactive so it never shows in the public plan catalog. An older
+    // trial row created before limits existed is healed to carry them.
     let defaultPlan = await executor.query.plans.findFirst({
       where: and(eq(plans.code, 'trial'), isNull(plans.deletedAt)),
     });
 
-    // If no trial plan exists, create one
     if (!defaultPlan) {
-      this.logger.log('Creating default trial plan');
+      this.logger.log('Creating trial plan');
       [defaultPlan] = await executor
         .insert(plans)
         .values({
@@ -39,9 +42,16 @@ export class BillingService {
           priceAmount: 0,
           currency: 'USD',
           interval: 'month',
-          maxUsers: 5,
-          active: true,
+          maxUsers: TRIAL_LIMITS.maxUsers,
+          limits: TRIAL_LIMITS,
+          active: false,
         })
+        .returning();
+    } else if (!defaultPlan.limits) {
+      [defaultPlan] = await executor
+        .update(plans)
+        .set({ limits: TRIAL_LIMITS, maxUsers: TRIAL_LIMITS.maxUsers, active: false, updatedAt: new Date() })
+        .where(eq(plans.id, defaultPlan.id))
         .returning();
     }
 
