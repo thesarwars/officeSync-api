@@ -83,6 +83,32 @@ export class StripeService {
     return session.url;
   }
 
+  /**
+   * The customer's default card for display (brand/last4/expiry) — read live
+   * from Stripe, never stored. Prefers the invoice-settings default payment
+   * method, falling back to the most recent card on file. Returns null when the
+   * customer has no card yet.
+   */
+  async getDefaultCard(
+    customerId: string,
+  ): Promise<{ brand: string; last4: string; expMonth: number; expYear: number } | null> {
+    const customer = await this.stripe.customers.retrieve(customerId, {
+      expand: ['invoice_settings.default_payment_method'],
+    });
+    if (customer.deleted) return null;
+
+    const preferred = customer.invoice_settings?.default_payment_method;
+    let pm: Stripe.PaymentMethod | null = preferred && typeof preferred !== 'string' ? preferred : null;
+
+    if (!pm) {
+      const cards = await this.stripe.paymentMethods.list({ customer: customerId, type: 'card', limit: 1 });
+      pm = cards.data[0] ?? null;
+    }
+
+    if (!pm?.card) return null;
+    return { brand: pm.card.brand, last4: pm.card.last4, expMonth: pm.card.exp_month, expYear: pm.card.exp_year };
+  }
+
   /** A hosted Billing Portal session URL for managing the subscription/payment method. */
   async createPortalSession(args: { customerId: string }): Promise<string> {
     const clientUrl = this.config.getOrThrow<string>('CLIENT_URL');

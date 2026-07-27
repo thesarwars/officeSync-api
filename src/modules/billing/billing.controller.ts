@@ -196,6 +196,23 @@ export class BillingController {
       .orderBy(desc(invoices.createdAt));
   }
 
+  @Get('payment-method')
+  @UseGuards(RolesGuard)
+  @Roles('owner', 'admin')
+  @ApiOperation({
+    summary: 'Default payment method (STORY-026)',
+    description: "The card on the workspace's Stripe customer, read live. `null` when none is on file.",
+  })
+  @ApiResponse({ status: 200, description: 'Card on file (or null)' })
+  @ApiResponse({ status: 403, description: 'Caller is not an owner/admin of the workspace' })
+  async getPaymentMethod(@CurrentTenant() tenantId: string) {
+    // Read-only: resolve the existing customer, never create one on a GET.
+    const sub = await this.billingService.getSubscription(tenantId);
+    if (!sub?.stripeCustomerId) return { card: null };
+    const card = await this.stripeService.getDefaultCard(sub.stripeCustomerId);
+    return { card };
+  }
+
   @Public()
   @Post('webhook')
   @HttpCode(HttpStatus.OK)
