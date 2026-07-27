@@ -4,6 +4,7 @@ import { Logger } from 'nestjs-pino';
 
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database, DbExecutor, DbTransaction } from '../../core/db';
+import { isUniqueViolation } from '../../common/utils/pg-error';
 import { tenants } from '../tenant/schema/tenant.schema';
 import { users, type User } from '../user/schema/user.schema';
 import { workspaceMembers, type WorkspaceMember } from './schema/workspace-member.schema';
@@ -86,11 +87,47 @@ export class WorkspaceMemberService {
   /** Change a member's role inside one workspace, leaving other workspaces alone. */
   async setRole(tenantId: string, userId: string, role: WorkspaceRole, tx?: DbTransaction): Promise<void> {
     const executor: DbExecutor = tx ?? this.db;
-    await executor
-      .update(workspaceMembers)
-      .set({ role, updatedAt: new Date() })
-      .where(and(eq(workspaceMembers.tenantId, tenantId), eq(workspaceMembers.userId, userId)));
+    try {
+      await executor
+        .update(workspaceMembers)
+        .set({ role, updatedAt: new Date() })
+        .where(and(eq(workspaceMembers.tenantId, tenantId), eq(workspaceMembers.userId, userId)));
+    } catch (err) {
+      // Promoting someone who already owns a workspace trips the one-owner
+      // partial unique index; that is a caller error, not a server fault.
+      if (isUniqueViolation(err, 'workspace_members_one_owner_per_user')) {
+        throw new ConflictException('That user already owns a workspace');
+      }
+      throw err;
+    }
     this.logger.log(`Set role ${role} for user ${userId} in tenant ${tenantId}`);
+  }
+
+  /**
+   * Of the given users, those who are NOT active members of the workspace —
+   * removed, never joined, or belonging to some other workspace entirely.
+   *
+   * Callers use this to refuse assignments. Membership, not `users.deleted_at`,
+   * is what "archived" means now, so a check on the account's deletion flag
+   * would never fire again.
+   */
+  async findNonActiveMembers(tenantId: string, userIds: string[]): Promise<string[]> {
+    if (userIds.length === 0) return [];
+
+    const active = await this.db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.tenantId, tenantId),
+          inArray(workspaceMembers.userId, userIds),
+          eq(workspaceMembers.status, 'active'),
+          isNull(workspaceMembers.deletedAt),
+        ),
+      );
+
+    const activeIds = new Set(active.map((row) => row.userId));
+    return userIds.filter((id) => !activeIds.has(id));
   }
 
   /** Undo {@link removeMember}: the membership becomes active again, role intact. */

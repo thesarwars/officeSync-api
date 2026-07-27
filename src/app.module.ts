@@ -10,6 +10,7 @@ import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { TenantGuard } from './common/guards/tenant.guard';
+import { GuestScopeGuard } from './common/guards/guest-scope.guard';
 import { QueueModule } from './core/queue/queue.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
@@ -19,6 +20,7 @@ import { TenantModule } from './modules/tenant/tenant.module';
 import { UserModule } from './modules/user/user.module';
 import { TeamModule } from './modules/team/team.module';
 import { WorkspaceModule } from './modules/workspace/workspace.module';
+import { GuestModule } from './modules/guest/guest.module';
 import { InviteModule } from './modules/invite/invite.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { ProjectModule } from './modules/project/project.module';
@@ -91,6 +93,7 @@ import { ChatModule } from './modules/chat/chat.module';
     UserModule,
     TeamModule,
     WorkspaceModule,
+    GuestModule,
     InviteModule,
     BillingModule,
     ProjectModule,
@@ -132,6 +135,12 @@ import { ChatModule } from './modules/chat/chat.module';
     {
       provide: APP_GUARD,
       useClass: TenantGuard,
+    },
+    // Global guest scope guard (EPIC-02) - deny-by-default read-only project scoping for guests;
+    // no-op for every other role. Runs after TenantGuard so request.workspaceRole/tenantId are set.
+    {
+      provide: APP_GUARD,
+      useClass: GuestScopeGuard,
     },
     // Global exception filter
     {

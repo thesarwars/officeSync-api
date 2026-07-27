@@ -43,6 +43,7 @@ import { taskLabels } from '../settings/schema/settings.schema';
 import { taskLabelToggles } from '../settings/schema/toggles.schema';
 import { TimelineLoggerService } from '../project/timeline-logger.service';
 import { LIST_SAFETY_CEILING } from '../../common/constants/list-limits';
+import { WorkspaceMemberService } from '../workspace/workspace-member.service';
 
 /**
  * Advisory-lock namespace for task-sequence allocation, so these locks cannot
@@ -74,6 +75,12 @@ interface QueryParams {
   sortOrder?: 'asc' | 'desc';
   deletedOnly?: boolean;
   includeDeleted?: boolean;
+  /**
+   * Guest scoping (EPIC-02): the project ids the caller may see. Set ONLY for a
+   * guest (by GuestScopeGuard). `undefined` = no restriction; empty array = a
+   * guest with no grants sees nothing (list fails safe rather than open).
+   */
+  allowedProjectIds?: string[];
 }
 
 /**
@@ -95,6 +102,7 @@ export class TaskService {
     private readonly timelineLogger: TimelineLoggerService,
     private readonly notificationService: NotificationService,
     @Inject(forwardRef(() => AppWebSocketGateway)) private readonly wsGateway: AppWebSocketGateway,
+    private readonly workspaceMemberService: WorkspaceMemberService,
   ) {}
 
   /**
@@ -116,7 +124,7 @@ export class TaskService {
     this.logger.log(`Creating task for tenant: ${tenantId}`);
 
     // Validate assignees are not archived
-    await this.validateAssigneesNotArchived(createDto.assignees);
+    await this.validateAssigneesNotArchived(tenantId, createDto.assignees);
 
     // Resolve the project up front — a read, and it must not hold the sequence
     // lock open while it runs.
@@ -319,7 +327,17 @@ export class TaskService {
   async findAll(tenantId: string, projectId?: string, queryParams?: QueryParams): Promise<TaskResponseDto[]> {
     this.logger.log(`Finding all tasks for tenant: ${tenantId}`);
 
+    // Guest scoping: an empty allow-set means "see nothing" — short-circuit so the
+    // task list can never fail open when a guest holds no grants.
+    if (queryParams?.allowedProjectIds !== undefined && queryParams.allowedProjectIds.length === 0) {
+      return [];
+    }
+
     const conditions = [eq(tasks.tenantId, tenantId)];
+
+    if (queryParams?.allowedProjectIds !== undefined) {
+      conditions.push(inArray(tasks.projectId, queryParams.allowedProjectIds));
+    }
 
     // Apply archive filters
     if (queryParams?.deletedOnly) {
@@ -502,7 +520,7 @@ export class TaskService {
     }
 
     // Validate new assignees are not archived
-    await this.validateAssigneesNotArchived(updateDto.assignees);
+    await this.validateAssigneesNotArchived(tenantId, updateDto.assignees);
 
     // Extract fileIds and labelIds before updating task
     const { fileIds, labelIds, ...taskUpdateData } = updateDto;
@@ -928,16 +946,15 @@ export class TaskService {
    * Validate that assignees are not archived users
    * Called during create and update to block new assignments to archived members
    */
-  async validateAssigneesNotArchived(assignees?: string[]): Promise<void> {
+  async validateAssigneesNotArchived(tenantId: string, assignees?: string[]): Promise<void> {
     if (!assignees || assignees.length === 0) return;
 
+    // "Archived" is a per-workspace membership state, not a deleted account:
+    // checking users.deleted_at here would never fire again.
     const uniqueIds = [...new Set(assignees)];
-    const archivedUsers = await this.db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(inArray(users.id, uniqueIds), isNotNull(users.deletedAt)));
+    const notMembers = await this.workspaceMemberService.findNonActiveMembers(tenantId, uniqueIds);
 
-    if (archivedUsers.length > 0) {
+    if (notMembers.length > 0) {
       throw new BadRequestException('Cannot assign an archived member to a task');
     }
   }

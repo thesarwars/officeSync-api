@@ -57,6 +57,53 @@ export const Public = () => SetMetadata('isPublic', true);
 export const SkipTenantGuard = () => SetMetadata('skipTenantGuard', true);
 
 /**
+ * How a guest-readable endpoint is scoped (EPIC-02, STORY-015):
+ * - `project`     — a route whose `param` (default `id`) is a project id; the guard
+ *                   asserts the guest has access to that project.
+ * - `task`        — `param` (default `id`) is a task id; the guard resolves the
+ *                   owning project and asserts access.
+ * - `file`        — `param` (default `id`) is a file id; ditto via the file's project.
+ * - `projectList` — a cross-project project list; the guard attaches the guest's
+ *                   allowed project ids to the request and the service filters.
+ * - `taskList`    — a cross-project task list; same filtering contract.
+ * - `self`        — session-scoped (`/my/*`, workspace list/switch); allowed, and the
+ *                   guest's project ids are attached for services that intersect.
+ */
+export type GuestReadableScope = 'project' | 'task' | 'file' | 'projectList' | 'taskList' | 'self';
+
+export interface GuestReadableDescriptor {
+  scope: GuestReadableScope;
+  /** Route param carrying the id to scope-check. Defaults to `id`. */
+  param?: string;
+}
+
+export const GUEST_READABLE_KEY = 'guestReadable';
+
+/**
+ * GuestReadable decorator (EPIC-02, STORY-015)
+ *
+ * Marks the small allow-list of endpoints a `guest`-role user may reach. The
+ * global GuestScopeGuard denies every other route for guests (deny-by-default),
+ * and for the marked ones enforces the guest's `guest_project_access` scope.
+ * A no-op for all non-guest roles.
+ *
+ * Usage: `@GuestReadable({ scope: 'project' })`
+ */
+export const GuestReadable = (descriptor: GuestReadableDescriptor) => SetMetadata(GUEST_READABLE_KEY, descriptor);
+
+/**
+ * GuestProjectIds param decorator
+ *
+ * The set of project ids the current guest may see, attached to the request by
+ * GuestScopeGuard. `undefined` for non-guests (so services skip guest filtering);
+ * an array (possibly empty) for guests, which list services MUST use to filter.
+ */
+export const GuestProjectIds = createParamDecorator((data: unknown, ctx: ExecutionContext): string[] | undefined => {
+  const request = ctx.switchToHttp().getRequest<Request & { guestProjectIds?: string[] }>();
+  return request.guestProjectIds;
+});
+
+/**
  * Export JwtPayload interface for type safety
  */
 export type { JwtPayload };

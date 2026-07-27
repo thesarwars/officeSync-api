@@ -46,10 +46,10 @@ export class InviteController {
    */
   @Post()
   @UseGuards(RolesGuard)
-  @Roles('admin', 'owner')
+  @Roles('admin', 'owner', 'manager')
   @ApiOperation({
     summary: 'Create invite',
-    description: 'Send an invitation to join the tenant (requires admin/owner)',
+    description: 'Invite a member (admin/owner) or a guest (admin/owner/manager)',
   })
   @ApiResponse({ status: 201, description: 'Invite created successfully', type: InviteResponseDto })
   @ApiResponse({ status: 409, description: 'Active invitation already exists' })
@@ -58,6 +58,15 @@ export class InviteController {
     @CurrentUser() user: JwtPayload,
     @Body() createDto: CreateInviteDto,
   ): Promise<InviteResponseDto> {
+    // Managers may invite guests (a project-scoped, read-only role) but not full
+    // members; member invites remain admin/owner only.
+    if (createDto.role !== 'guest') {
+      const actorRole = await this.workspaceMemberService.getRole(user.id, tenantId);
+      if (actorRole !== 'admin' && actorRole !== 'owner') {
+        throw new ForbiddenException('Only admins and owners can invite members');
+      }
+    }
+
     const invite = await this.service.create(tenantId, user.id, createDto);
     return this.service.transformToDto(invite);
   }
@@ -66,7 +75,9 @@ export class InviteController {
    * List all invites
    */
   @Get()
-  @ApiOperation({ summary: 'List all invites', description: 'Get all invitations for the tenant' })
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'owner')
+  @ApiOperation({ summary: 'List all invites', description: 'Get all invitations for the tenant (admin/owner)' })
   @ApiResponse({ status: 200, description: 'Invites retrieved successfully', type: [InviteResponseDto] })
   async findAll(@CurrentTenant() tenantId: string): Promise<InviteResponseDto[]> {
     const invites = await this.service.findAll(tenantId);
@@ -77,7 +88,12 @@ export class InviteController {
    * List pending invites
    */
   @Get('pending')
-  @ApiOperation({ summary: 'List pending invites', description: 'Get pending invitations for the tenant' })
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'owner')
+  @ApiOperation({
+    summary: 'List pending invites',
+    description: 'Get pending invitations for the tenant (admin/owner)',
+  })
   @ApiResponse({ status: 200, description: 'Pending invites retrieved successfully', type: [InviteResponseDto] })
   async findPending(@CurrentTenant() tenantId: string): Promise<InviteResponseDto[]> {
     const invites = await this.service.findPending(tenantId);

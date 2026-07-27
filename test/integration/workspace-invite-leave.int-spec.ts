@@ -62,10 +62,18 @@ describe('STORY-011 workspace invite accept + leave', () => {
 
   // Drives handleInvitationCallback directly — reaching it over HTTP needs a real Microsoft code.
   type InvitationCallback = (a: unknown, b: unknown, c: unknown, d: string) => Promise<unknown>;
-  function acceptInvitation(args: { tenantId: string; inviteToken?: string; msUserId: string; email: string }) {
+  function acceptInvitation(args: {
+    tenantId: string;
+    inviteToken?: string;
+    msUserId: string;
+    email: string;
+    // The identity Microsoft returns, when it must differ from the invited address.
+    msEmail?: string;
+  }) {
     const target = ctx.app.get<AuthService, { handleInvitationCallback: InvitationCallback }>(AuthService);
+    const msEmail = args.msEmail ?? args.email;
     return target.handleInvitationCallback(
-      { id: args.msUserId, displayName: 'Invited Person', mail: args.email, userPrincipalName: args.email },
+      { id: args.msUserId, displayName: 'Invited Person', mail: msEmail, userPrincipalName: msEmail },
       { accessToken: 'test-access-token', account: null, scopes: [] },
       {
         action: 'invitation',
@@ -134,6 +142,31 @@ describe('STORY-011 workspace invite accept + leave', () => {
         .from(workspaceMembers)
         .where(and(eq(workspaceMembers.tenantId, b.id), eq(workspaceMembers.userId, invitee.id)));
       expect(rows).toHaveLength(1);
+    });
+
+    it('rejects an invite opened by a different Microsoft identity than it was addressed to', async () => {
+      const b = await createTenant(ctx.db);
+      const inviter = await createUser(ctx.db, b.id);
+      // The invite is addressed to invitee.email, but an attacker opens it while
+      // signed into their own Microsoft account.
+      const invitee = await createUser(ctx.db, null, { role: 'member' });
+      const attacker = await createUser(ctx.db, null, { role: 'member' });
+      const invite = await ctx.app
+        .get(InviteService)
+        .create(b.id, inviter.id, { email: invitee.email, tenantRole: UserRole.MEMBER });
+
+      await expect(
+        acceptInvitation({
+          tenantId: b.id,
+          inviteToken: invite.token,
+          msUserId: attacker.msUserId!,
+          email: invitee.email,
+          msEmail: attacker.email,
+        }),
+      ).rejects.toThrow('different email address');
+
+      // No membership was granted to anyone.
+      expect(await service.getRole(attacker.id, b.id)).toBeNull();
     });
 
     it('scopes the post-accept token and profile to the joined workspace, not the invitee’s existing one', async () => {

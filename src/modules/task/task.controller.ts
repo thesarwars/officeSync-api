@@ -32,7 +32,14 @@ import {
   UpdateGanttTaskDurationDto,
   UpdateGanttLabelEventDto,
 } from '../gantt/dto/gantt.dto';
-import { CurrentTenant, CurrentUser, Roles, type JwtPayload } from '../../common/decorators';
+import {
+  CurrentTenant,
+  CurrentUser,
+  Roles,
+  GuestReadable,
+  GuestProjectIds,
+  type JwtPayload,
+} from '../../common/decorators';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { ContentService } from '../content/content.service';
 import {
@@ -46,6 +53,7 @@ import {
   ContentFileResponseDto,
 } from '../content/dto/content.dto';
 import { ActivityService } from '../activity/activity.service';
+import { GUEST_VISIBLE_ACTIONS } from '../activity/constants/action-types';
 import { ActivityFilterDto, ActivityPageResponseDto } from '../activity/dto/activity.dto';
 
 /**
@@ -143,8 +151,10 @@ export class TaskController {
     description: 'Tasks retrieved successfully',
     type: [TaskResponseDto],
   })
+  @GuestReadable({ scope: 'taskList' })
   async findAll(
     @CurrentTenant() tenantId: string,
+    @GuestProjectIds() guestProjectIds?: string[],
     @Query('projectId') projectId?: string,
     @Query('parentOnly') parentOnly?: string,
     @Query('parentTaskId') parentTaskId?: string,
@@ -170,6 +180,8 @@ export class TaskController {
       sortOrder,
       deletedOnly: deletedOnly === 'true',
       includeDeleted: includeDeleted === 'true',
+      // Set only for guests (by GuestScopeGuard); restricts the list to their project set.
+      allowedProjectIds: guestProjectIds,
     });
   }
 
@@ -188,6 +200,7 @@ export class TaskController {
     type: TaskResponseDto,
   })
   @ApiResponse({ status: 404, description: 'Task not found' })
+  @GuestReadable({ scope: 'task' })
   async findOne(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<TaskResponseDto> {
     return this.service.findOne(tenantId, id);
   }
@@ -207,6 +220,7 @@ export class TaskController {
     type: [TaskResponseDto],
   })
   @ApiResponse({ status: 404, description: 'Parent task not found' })
+  @GuestReadable({ scope: 'task' })
   async findSubTasks(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -308,6 +322,7 @@ export class TaskController {
     type: [TaskLabelToggleResponseDto],
   })
   @ApiResponse({ status: 404, description: 'Task not found' })
+  @GuestReadable({ scope: 'task' })
   async getActiveLabels(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -360,12 +375,16 @@ export class TaskController {
     type: ActivityPageResponseDto,
   })
   @ApiResponse({ status: 404, description: 'Task not found' })
+  @GuestReadable({ scope: 'task' })
   async getActivities(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
     @Query() filters: ActivityFilterDto,
+    @GuestProjectIds() guestProjectIds?: string[],
   ): Promise<ActivityPageResponseDto> {
-    return this.activityService.findByEntity(tenantId, 'task', id, filters);
+    // A guest (guestProjectIds is set only for guests) sees only non-sensitive activity types.
+    const allowedActions = guestProjectIds ? GUEST_VISIBLE_ACTIONS : undefined;
+    return this.activityService.findByEntity(tenantId, 'task', id, filters, allowedActions);
   }
 
   // ============================================================
@@ -462,6 +481,7 @@ export class TaskController {
     description: 'Comments retrieved successfully',
     type: [CommentResponseDto],
   })
+  @GuestReadable({ scope: 'task' })
   async getComments(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -551,6 +571,7 @@ export class TaskController {
     description: 'Notes retrieved successfully',
     type: [NoteResponseDto],
   })
+  @GuestReadable({ scope: 'task' })
   async getNotes(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -637,6 +658,7 @@ export class TaskController {
     description: 'Files retrieved successfully',
     type: [ContentFileResponseDto],
   })
+  @GuestReadable({ scope: 'task' })
   async getFiles(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
@@ -663,6 +685,7 @@ export class TaskController {
     type: TaskGanttChartResponseDto,
   })
   @ApiResponse({ status: 404, description: 'Task not found' })
+  @GuestReadable({ scope: 'task' })
   async getGanttData(
     @CurrentTenant() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsString, IsEmail, IsOptional, IsUUID, IsNotEmpty, IsEnum } from 'class-validator';
+import { IsString, IsEmail, IsOptional, IsUUID, IsNotEmpty, IsEnum, IsIn, IsArray } from 'class-validator';
 import { UserRole } from '../../user/dto/user.dto';
 import { TeamMemberRole } from '../../team/dto/team.dto';
 import { InviteStatus } from '../invite.constants';
@@ -76,6 +76,23 @@ export class CreateInviteDto {
   @IsOptional()
   @IsEnum(TeamMemberRole)
   teamRole?: TeamMemberRole;
+
+  /**
+   * Guest invite (EPIC-02). Deliberately NOT part of UserRole/tenantRole:
+   * `guest` is a workspace_members role, and STORY-018 restricted the invite
+   * role enum. Presence of `role: 'guest'` + `projectIds` provisions a
+   * read-only, project-scoped guest instead of a full member.
+   */
+  @ApiPropertyOptional({ description: "Set to 'guest' to invite a read-only project-scoped guest", enum: ['guest'] })
+  @IsOptional()
+  @IsIn(['guest'])
+  role?: 'guest';
+
+  @ApiPropertyOptional({ description: 'Projects a guest may read (required when role=guest)', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  projectIds?: string[];
 }
 
 /**

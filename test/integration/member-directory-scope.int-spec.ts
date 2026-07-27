@@ -4,6 +4,7 @@ import request from 'supertest';
 import { eq } from 'drizzle-orm';
 
 import { WorkspaceMemberService } from '../../src/modules/workspace/workspace-member.service';
+import { ProjectService } from '../../src/modules/project/project.service';
 import { users, workspaceMembers, type WorkspaceMember } from '../../src/schema';
 import type { UserResponseDto } from '../../src/modules/user/dto/user.dto';
 import { createTenant, createUser } from './setup/factories';
@@ -137,6 +138,26 @@ describe('STORY-012 workspace-scoped member directory', () => {
     });
   });
 
+  describe('PATCH /members/me/profile', () => {
+    it('ignores a self role change — an admin cannot promote themselves to owner', async () => {
+      const { host, hostOwner } = await twoWorkspaces();
+      const admin = await createUser(ctx.db, host.id, { role: 'member' });
+      await membership(host.id, admin.id, 'admin');
+
+      const res = await request(ctx.server)
+        .patch('/members/me/profile')
+        .set('Authorization', bearer(admin, host.id, 'admin'))
+        .send({ displayName: 'Renamed', role: 'owner' });
+
+      expect(res.status).toBe(200);
+      // The name change applied; the role change was dropped.
+      expect(body<UserResponseDto>(res).data).toMatchObject({ displayName: 'Renamed', role: 'admin' });
+      expect(await service.getRole(admin.id, host.id)).toBe('admin');
+      // The real owner is unchanged.
+      expect(await service.getRole(hostOwner.id, host.id)).toBe('owner');
+    });
+  });
+
   describe('DELETE /members/:id + restore', () => {
     it('archives the membership only — the account and other workspaces survive', async () => {
       const { home, host, hostOwner, guest } = await twoWorkspaces();
@@ -184,6 +205,24 @@ describe('STORY-012 workspace-scoped member directory', () => {
       expect(res.status).toBe(403);
       expect(errorBody(res).message).toBe('The workspace owner cannot be removed');
       expect(await service.getRole(hostOwner.id, host.id)).toBe('owner');
+    });
+
+    it('blocks re-assigning an archived member — the guard reads membership, not users.deleted_at', async () => {
+      const { host, hostOwner, guest } = await twoWorkspaces();
+      const projectService = ctx.app.get(ProjectService);
+
+      // Active member can be assigned.
+      await expect(projectService.validateAssigneesNotArchived(host.id, [guest.id])).resolves.toBeUndefined();
+
+      // Archive them from this workspace (account stays intact, users.deleted_at null).
+      await request(ctx.server)
+        .delete(`/members/${guest.id}`)
+        .set('Authorization', bearer(hostOwner, host.id, 'owner'));
+      const [row] = await ctx.db.select().from(users).where(eq(users.id, guest.id));
+      expect(row.deletedAt).toBeNull();
+
+      // The guard must now reject them even though the account is not deleted.
+      await expect(projectService.validateAssigneesNotArchived(host.id, [guest.id])).rejects.toThrow('archived member');
     });
   });
 });

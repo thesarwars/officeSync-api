@@ -3,6 +3,7 @@ import { ConflictException, ForbiddenException, Inject, Injectable } from '@nest
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import type { JwtPayload } from '../../common/interfaces/jwt-payload.interface';
+import { isUniqueViolation } from '../../common/utils/pg-error';
 import { AuthService } from '../auth/auth.service';
 import { TenantService } from '../tenant/tenant.service';
 import { UserService } from '../user/user.service';
@@ -62,8 +63,7 @@ export class WorkspaceService {
     } catch (err) {
       // DB-level backstop: a concurrent double-create that slips past the count check trips the
       // one-owner partial unique index (23505). Surface it as the same friendly cap error.
-      const e = err as { code?: string; constraint?: string };
-      if (e.code === '23505' && e.constraint === 'workspace_members_one_owner_per_user') {
+      if (isUniqueViolation(err, 'workspace_members_one_owner_per_user')) {
         throw new ConflictException('You can own only one workspace');
       }
       throw err;

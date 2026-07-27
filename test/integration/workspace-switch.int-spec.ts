@@ -4,6 +4,7 @@ import request from 'supertest';
 import { decode } from 'jsonwebtoken';
 import { eq } from 'drizzle-orm';
 
+import { AuthService } from '../../src/modules/auth/auth.service';
 import { WorkspaceMemberService } from '../../src/modules/workspace/workspace-member.service';
 import { users, workspaceMembers, type WorkspaceMember } from '../../src/schema';
 import { createTenant, createUser } from './setup/factories';
@@ -108,6 +109,66 @@ describe('STORY-009 active-workspace switch + login default', () => {
 
       const [row] = await ctx.db.select().from(users).where(eq(users.id, user.id));
       expect(row.lastActiveWorkspaceId).toBe(a.id);
+    });
+  });
+
+  describe('POST /auth/refresh preserves the active workspace', () => {
+    it('keeps the refresh token’s workspace even after last-active moved elsewhere', async () => {
+      const a = await createTenant(ctx.db);
+      const b = await createTenant(ctx.db);
+      const user = await createUser(ctx.db, a.id);
+      await membership(a.id, user.id, 'owner');
+      await membership(b.id, user.id, 'member');
+
+      // The session is scoped to A, but another tab has since switched to B.
+      await ctx.db.update(users).set({ lastActiveWorkspaceId: b.id }).where(eq(users.id, user.id));
+
+      const authService = ctx.app.get(AuthService);
+      const aScoped = authService.generateTokens(
+        {
+          id: user.id,
+          tenantId: a.id,
+          email: user.email,
+          displayName: user.displayName,
+          role: 'owner',
+          msUserId: user.msUserId,
+        },
+        { tenantId: a.id, role: 'owner' },
+      );
+
+      const refreshed = await authService.refreshTokens(aScoped.refreshToken);
+
+      // Refresh honours the token's own workspace (A), not last-active (B).
+      const claims = decode(refreshed.accessToken) as { tenantId: string; role: string };
+      expect(claims.tenantId).toBe(a.id);
+      expect(claims.role).toBe('owner');
+    });
+
+    it('falls back to last-active when the token’s workspace membership is gone', async () => {
+      const a = await createTenant(ctx.db);
+      const b = await createTenant(ctx.db);
+      const user = await createUser(ctx.db, b.id);
+      await membership(b.id, user.id, 'owner');
+      await ctx.db.update(users).set({ lastActiveWorkspaceId: b.id }).where(eq(users.id, user.id));
+
+      const authService = ctx.app.get(AuthService);
+      // A token still claiming A, but the user was never (or no longer) a member of A.
+      const staleToken = authService.generateTokens(
+        {
+          id: user.id,
+          tenantId: a.id,
+          email: user.email,
+          displayName: user.displayName,
+          role: 'owner',
+          msUserId: user.msUserId,
+        },
+        { tenantId: a.id, role: 'owner' },
+      );
+
+      const refreshed = await authService.refreshTokens(staleToken.refreshToken);
+
+      const claims = decode(refreshed.accessToken) as { tenantId: string; role: string };
+      expect(claims.tenantId).toBe(b.id);
     });
   });
 

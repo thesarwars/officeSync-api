@@ -1,7 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { UserService } from './user.service';
-import { CurrentTenant, CurrentUser } from '../../common/decorators';
+import { CurrentTenant, CurrentUser, GuestReadable, GuestProjectIds } from '../../common/decorators';
 import { type JwtPayload } from '../../common/decorators';
 import { ProjectService } from '../project/project.service';
 import { TaskService } from '../task/task.service';
@@ -53,9 +53,11 @@ export class MyController {
     description: 'Projects retrieved successfully',
     type: [ProjectResponseDto],
   })
+  @GuestReadable({ scope: 'self' })
   async getMyProjects(
     @CurrentUser() currentUser: JwtPayload,
     @CurrentTenant() tenantId: string,
+    @GuestProjectIds() guestProjectIds?: string[],
     @Query('search') search?: string,
     @Query('statusId') statusId?: string,
     @Query('priority') priority?: string,
@@ -73,7 +75,10 @@ export class MyController {
       sortBy,
       sortOrder,
     });
-    return Promise.all(projects.map((project) => this.projectService['transformToResponseDto'](project)));
+    // Defense in depth: a guest could be an assignee/lead on a project outside their
+    // grant set; never surface it through /my even so.
+    const scoped = guestProjectIds ? projects.filter((p) => guestProjectIds.includes(p.id)) : projects;
+    return Promise.all(scoped.map((project) => this.projectService['transformToResponseDto'](project)));
   }
 
   /**
@@ -108,9 +113,11 @@ export class MyController {
     description: 'Tasks retrieved successfully',
     type: [TaskResponseDto],
   })
+  @GuestReadable({ scope: 'self' })
   async getMyTasks(
     @CurrentUser() currentUser: JwtPayload,
     @CurrentTenant() tenantId: string,
+    @GuestProjectIds() guestProjectIds?: string[],
     @Query('projectId') projectId?: string,
     @Query('search') search?: string,
     @Query('statusId') statusId?: string,
@@ -129,6 +136,8 @@ export class MyController {
       sortBy,
       sortOrder,
     });
-    return Promise.all(tasks.map((task) => this.taskService['transformToResponseDto'](task)));
+    // Defense in depth: never surface a task from a project outside the guest's grant set.
+    const scoped = guestProjectIds ? tasks.filter((t) => guestProjectIds.includes(t.projectId)) : tasks;
+    return Promise.all(scoped.map((task) => this.taskService['transformToResponseDto'](task)));
   }
 }

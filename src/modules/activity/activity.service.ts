@@ -115,6 +115,11 @@ export class ActivityService {
     entityType: 'project' | 'task' | 'note',
     entityId: string,
     filters: ActivityFilterDto = {},
+    /**
+     * When set (guest requests), the feed is hard-limited to these action types
+     * regardless of the caller's filter — the "non-sensitive activities" carve-out.
+     */
+    allowedActions?: string[],
   ): Promise<ActivityPageResponseDto> {
     const { page = 1, limit = 50, actionTypes, actorId, fromDate, toDate } = filters;
 
@@ -126,9 +131,17 @@ export class ActivityService {
       isNull(activities.deletedAt),
     ];
 
-    // Add optional filters
-    if (actionTypes && actionTypes.length > 0) {
-      conditions.push(inArray(activities.action, actionTypes));
+    // Hard cap the visible action set (guest carve-out), intersected with any caller filter.
+    const effectiveActions =
+      allowedActions && actionTypes && actionTypes.length > 0
+        ? actionTypes.filter((a) => allowedActions.includes(a))
+        : allowedActions ?? actionTypes;
+
+    if (effectiveActions && effectiveActions.length > 0) {
+      conditions.push(inArray(activities.action, effectiveActions));
+    } else if (allowedActions && allowedActions.length === 0) {
+      // A guest with an empty allowlist sees nothing — never fall through to unfiltered.
+      conditions.push(inArray(activities.action, ['__none__']));
     }
 
     if (actorId) {

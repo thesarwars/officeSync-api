@@ -6,6 +6,7 @@ import { MailerModule } from '../mailer/mailer.module';
 import { TenantModule } from '../tenant/tenant.module';
 import { TeamModule } from '../team/team.module';
 import { AuthModule } from '../auth/auth.module';
+import { UserModule } from '../user/user.module';
 
 /**
  * Invite Module
@@ -16,6 +17,7 @@ import { AuthModule } from '../auth/auth.module';
     DatabaseModule,
     MailerModule,
     TenantModule,
+    UserModule,
     forwardRef(() => TeamModule),
     forwardRef(() => AuthModule), // Circular dependency with AuthModule
   ],

@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 
-import { CurrentUser } from '../../common/decorators';
+import { CurrentUser, GuestReadable } from '../../common/decorators';
 import type { JwtPayload } from '../../common/decorators';
 import { WorkspaceService } from './workspace.service';
 import { SwitchWorkspaceDto, SwitchWorkspaceResponseDto } from './dto/switch-workspace.dto';
@@ -26,6 +26,7 @@ export class WorkspaceController {
     description: 'All workspaces the caller belongs to, with their role.',
   })
   @ApiResponse({ status: 200, description: 'Workspaces retrieved', type: [WorkspaceListItemDto] })
+  @GuestReadable({ scope: 'self' })
   async list(@CurrentUser() currentUser: JwtPayload): Promise<WorkspaceListItemDto[]> {
     return this.workspaceService.listMyWorkspaces(currentUser.id);
   }
@@ -72,6 +73,7 @@ export class WorkspaceController {
   })
   @ApiResponse({ status: 200, description: 'Switched; new scoped tokens issued', type: SwitchWorkspaceResponseDto })
   @ApiResponse({ status: 403, description: 'Not an active member of the target workspace' })
+  @GuestReadable({ scope: 'self' })
   async switch(
     @CurrentUser() currentUser: JwtPayload,
     @Body() dto: SwitchWorkspaceDto,

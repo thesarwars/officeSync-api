@@ -2,6 +2,8 @@ import {
   Injectable,
   UnauthorizedException,
   BadRequestException,
+  ForbiddenException,
+  HttpException,
   Inject,
   Logger,
   ConflictException,
@@ -331,6 +333,12 @@ export class AuthService {
     } catch (error) {
       this.logger.error('OAuth callback failed');
       this.logger.debug(error);
+      // Deliberate rejections — wrong invitee, expired invite, already a member —
+      // carry the reason the user needs. Only genuinely unexpected failures
+      // collapse into the generic auth error.
+      if (error instanceof HttpException) {
+        throw error;
+      }
       throw new UnauthorizedException('Authentication failed');
     }
   }
@@ -482,20 +490,28 @@ export class AuthService {
    * Refresh JWT tokens
    */
   async refreshTokens(refreshToken: string): Promise<TokensResponseDto> {
+    let payload: { id: string; tenantId?: string | null };
+
     try {
-      const payload = this.jwtService.verify<{ id: string }>(refreshToken, {
+      payload = this.jwtService.verify<{ id: string; tenantId?: string | null }>(refreshToken, {
         secret: this.configService.get('JWT_REFRESH_SECRET'),
       });
-
-      const user = await this.validateUser(payload.id);
-      if (!user) {
-        throw new UnauthorizedException('User not found');
-      }
-
-      return this.generateTokens(user, await this.resolveActiveContext(user.id, user.lastActiveWorkspaceId));
     } catch {
       throw new UnauthorizedException('Invalid refresh token');
     }
+
+    const user = await this.validateUser(payload.id);
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    // Keep the session in the workspace this token was issued for. Falling back
+    // to last_active_workspace_id would silently relocate a session whenever
+    // another tab switched workspace, handing this one the other workspace's
+    // data. The fallback still applies when that membership is gone.
+    const preferred = payload.tenantId ?? user.lastActiveWorkspaceId;
+
+    return this.generateTokens(user, await this.resolveActiveContext(user.id, preferred));
   }
 
   /**
@@ -543,6 +559,26 @@ export class AuthService {
       throw new BadRequestException('Invitation is missing a workspace');
     }
     const targetTenantId = metadata.tenantId;
+
+    // Bind the invitation to the identity it was addressed to. The invite link
+    // is a bearer token: without this check anyone who obtains one joins the
+    // workspace *with the invited role* under any Microsoft account they own.
+    if (metadata.inviteToken) {
+      const invite = await this.inviteService.findByToken(metadata.inviteToken);
+      if (!invite) {
+        throw new BadRequestException('Invitation not found');
+      }
+
+      const addressedTo = invite.email.trim().toLowerCase();
+      const candidates = [msProfile.mail, msProfile.userPrincipalName, ...(msProfile.otherMails ?? [])]
+        .filter((value): value is string => !!value)
+        .map((value) => value.trim().toLowerCase());
+
+      if (!candidates.includes(addressedTo)) {
+        this.logger.warn(`Invitation ${invite.id} addressed to ${addressedTo} was opened by ${email}`);
+        throw new ForbiddenException('This invitation was sent to a different email address');
+      }
+    }
 
     // Multi-workspace: a user may belong to several workspaces, so only block a
     // re-join of the *target* workspace (checked against workspace_members).

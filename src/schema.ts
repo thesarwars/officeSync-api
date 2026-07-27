@@ -15,6 +15,9 @@ export * from './modules/team/schema/team.schema';
 // Workspace schemas
 export * from './modules/workspace/schema/workspace-member.schema';
 
+// Guest schemas (EPIC-02)
+export * from './modules/guest/schema/guest.schema';
+
 // Invite schemas
 export * from './modules/invite/schema/invite.schema';
 
