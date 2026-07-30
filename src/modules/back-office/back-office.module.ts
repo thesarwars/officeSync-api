@@ -10,6 +10,8 @@ import { BackOfficeAuthService } from './auth/back-office-auth.service';
 import { BackOfficeTokenService } from './auth/back-office-token.service';
 import { BackOfficeLoginThrottleService } from './auth/back-office-login-throttle.service';
 import { BackOfficeBillingController } from './billing/back-office-billing.controller';
+import { BillingEventsService } from './billing/billing-events.service';
+import { SubscriptionOverviewService } from './billing/subscription-overview.service';
 
 /**
  * Back-office module (EPIC-06, STORY-028): staff identity, guards, permission map, and
@@ -21,10 +23,12 @@ import { BackOfficeBillingController } from './billing/back-office-billing.contr
  * fall back to (or be swapped with) the customer `JwtModule`'s secret from `AuthModule` —
  * the two identities must stay cryptographically unrelated. See ADR-001.
  *
- * Does not import `BillingModule`/`WorkspaceModule`: nothing in this story reads
- * subscriptions, invoices, or workspace membership — the `me` probe route only needs
- * `backoffice_users` + the audit log. STORY-029/030 add those imports when the real
- * cross-tenant billing/organization endpoints land.
+ * Does not import `BillingModule`/`WorkspaceModule`: `SubscriptionOverviewService` and
+ * `BillingEventsService` (STORY-029/032) query `tenants`/`subscriptions`/`plans`/
+ * `billingHistory`/`workspaceMembers` directly through the Drizzle client from
+ * `DatabaseModule` — they inject no provider either module exports, so importing
+ * them would add an unused edge. STORY-030's Stripe card read is expected to be the
+ * first thing in this epic that actually needs `BillingModule`.
  *
  * Not `@Global()` and exports nothing: there is deliberately no edge between staff
  * identity and customer identity (no import of/export into `AuthModule`).
@@ -45,6 +49,8 @@ import { BackOfficeBillingController } from './billing/back-office-billing.contr
     BackOfficeAuthService,
     BackOfficeTokenService,
     BackOfficeLoginThrottleService,
+    SubscriptionOverviewService,
+    BillingEventsService,
   ],
 })
 export class BackOfficeModule {}
