@@ -54,6 +54,10 @@ process.env.ENABLE_SWAGGER = 'false';
 // returns 503 rather than taking the API down. Set it here so the integration harness can
 // actually exercise the back-office routes instead of asserting against 503.
 process.env.BACKOFFICE_JWT_SECRET ??= 'test-backoffice-jwt-secret-min-32-characters-long';
+// Deliberately different from BACKOFFICE_JWT_SECRET above (and from JWT_REFRESH_SECRET) —
+// envSchema's boot assertion (STORY-037) fails fast on a collision, and refresh-token specs
+// need a real, distinct secret to exercise the refresh flow rather than hitting 503.
+process.env.BACKOFFICE_REFRESH_SECRET ??= 'test-backoffice-refresh-secret-min-32-characters-long';
 
 /** Connection details for the test database, minus the database name. */
 export const testDbCredentials = {

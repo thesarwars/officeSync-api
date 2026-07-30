@@ -5,6 +5,10 @@ import { DatabaseModule } from '../../core/db';
 import { BackofficeAuthGuard } from '../../common/guards/backoffice-auth.guard';
 import { BackofficePermissionsGuard } from '../../common/guards/backoffice-permissions.guard';
 import { BackOfficeAuditService } from './audit/back-office-audit.service';
+import { BackOfficeAuthController } from './auth/back-office-auth.controller';
+import { BackOfficeAuthService } from './auth/back-office-auth.service';
+import { BackOfficeTokenService } from './auth/back-office-token.service';
+import { BackOfficeLoginThrottleService } from './auth/back-office-login-throttle.service';
 import { BackOfficeBillingController } from './billing/back-office-billing.controller';
 
 /**
@@ -24,10 +28,23 @@ import { BackOfficeBillingController } from './billing/back-office-billing.contr
  *
  * Not `@Global()` and exports nothing: there is deliberately no edge between staff
  * identity and customer identity (no import of/export into `AuthModule`).
+ *
+ * STORY-037 adds `BackOfficeAuthController` (login/refresh/logout/me/change-password)
+ * plus its three providers: `BackOfficeAuthService` (the orchestration — indistinguishable
+ * login failures, lockout, audit), `BackOfficeTokenService` (issues/verifies the
+ * BACKOFFICE_JWT_SECRET/BACKOFFICE_REFRESH_SECRET token pair), and
+ * `BackOfficeLoginThrottleService` (the Redis-backed per-IP brute-force throttle).
  */
 @Module({
   imports: [DatabaseModule, JwtModule.register({})],
-  controllers: [BackOfficeBillingController],
-  providers: [BackOfficeAuditService, BackofficeAuthGuard, BackofficePermissionsGuard],
+  controllers: [BackOfficeAuthController, BackOfficeBillingController],
+  providers: [
+    BackOfficeAuditService,
+    BackofficeAuthGuard,
+    BackofficePermissionsGuard,
+    BackOfficeAuthService,
+    BackOfficeTokenService,
+    BackOfficeLoginThrottleService,
+  ],
 })
 export class BackOfficeModule {}

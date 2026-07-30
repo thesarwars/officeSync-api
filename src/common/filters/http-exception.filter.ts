@@ -98,6 +98,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
         return 'Not Found';
       case HttpStatus.CONFLICT:
         return 'Conflict';
+      case HttpStatus.TOO_MANY_REQUESTS:
+        return 'Too Many Requests';
+      case HttpStatus.SERVICE_UNAVAILABLE:
+        return 'Service Unavailable';
       case HttpStatus.INTERNAL_SERVER_ERROR:
       default:
         return 'Internal server error';

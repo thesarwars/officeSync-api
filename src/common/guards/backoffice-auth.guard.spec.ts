@@ -162,6 +162,35 @@ describe('BackofficeAuthGuard', () => {
     await expect(guard.canActivate(createContext(request))).rejects.toThrow(ForbiddenException);
   });
 
+  it('verifies the token against the exact configured secret, pinned to HS256 only (proves no algorithm confusion)', async () => {
+    const { guard, jwtService, configService } = await buildGuardWithRows([activeStaff]);
+    jwtService.verifyAsync.mockResolvedValue({ sub: activeStaff.id, typ: 'backoffice' });
+
+    const request = requestWithAuthHeader('Bearer some-signed-token');
+    await guard.canActivate(createContext(request));
+
+    // Not just "was called": the exact token, the exact configured secret (never undefined,
+    // never some other value), and algorithms pinned to ['HS256'] only — no 'none', no RS256.
+    expect(jwtService.verifyAsync).toHaveBeenCalledWith('some-signed-token', {
+      secret: SECRET,
+      algorithms: ['HS256'],
+    });
+    expect(jwtService.verifyAsync).toHaveBeenCalledTimes(1);
+    expect(configService.get).toHaveBeenCalledWith('BACKOFFICE_JWT_SECRET');
+  });
+
+  it('accepts an active staff row whose must_change_password flag is set — the guard is pure authority and does not enforce it', async () => {
+    const staffMustChange: BackofficeUserContext = { ...activeStaff, mustChangePassword: true };
+    const { guard, jwtService } = await buildGuardWithRows([staffMustChange]);
+    jwtService.verifyAsync.mockResolvedValue({ sub: staffMustChange.id, typ: 'backoffice' });
+
+    const request = requestWithAuthHeader('Bearer valid-token');
+
+    await expect(guard.canActivate(createContext(request))).resolves.toBe(true);
+    expect(request.backofficeUser).toEqual(staffMustChange);
+    expect(request.backofficeUser?.mustChangePassword).toBe(true);
+  });
+
   it('never places passwordHash or mfaSecret on the request', async () => {
     const { guard, jwtService } = await buildGuardWithRows([activeStaff]);
     jwtService.verifyAsync.mockResolvedValue({ sub: activeStaff.id, typ: 'backoffice' });
