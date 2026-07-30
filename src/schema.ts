@@ -52,3 +52,7 @@ export * from './modules/billing/schema/billing.schema';
 
 // Audit schemas
 export * from './modules/audit/schema/audit.schema';
+
+// Back-office schemas (EPIC-06)
+export * from './modules/back-office/schema/backoffice-user.schema';
+export * from './modules/back-office/schema/backoffice-audit-log.schema';

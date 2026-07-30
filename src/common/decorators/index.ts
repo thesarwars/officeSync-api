@@ -1,5 +1,9 @@
 import { createParamDecorator, ExecutionContext, SetMetadata } from '@nestjs/common';
 import { JwtPayload } from '../interfaces/jwt-payload.interface';
+import type {
+  BackofficeUserContext,
+  RequestWithBackofficeUser,
+} from '../../modules/back-office/backoffice-request.interface';
 
 /**
  * CurrentUser decorator
@@ -33,6 +37,26 @@ export const CurrentTenant = createParamDecorator((data: unknown, ctx: Execution
   const request = ctx.switchToHttp().getRequest<Request & { tenantId?: string; user?: JwtPayload }>();
   return request.tenantId ?? request.user?.tenantId;
 });
+
+/**
+ * CurrentBackofficeUser decorator (EPIC-06, STORY-028)
+ *
+ * Extracts the authenticated staff member from the request object (populated by
+ * BackofficeAuthGuard). Only meaningful on `back-office/*` routes guarded by
+ * BackofficeAuthGuard — this is a wholly separate identity from CurrentUser/JwtPayload,
+ * never joined to `users`. See ADR-001.
+ *
+ * @example
+ * async getMe(@CurrentBackofficeUser() staff: BackofficeUserContext) {
+ *   // staff.id/email/fullName/role — never passwordHash/mfaSecret
+ * }
+ */
+export const CurrentBackofficeUser = createParamDecorator(
+  (data: unknown, ctx: ExecutionContext): BackofficeUserContext => {
+    const request = ctx.switchToHttp().getRequest<RequestWithBackofficeUser>();
+    return request.backofficeUser as BackofficeUserContext;
+  },
+);
 
 /**
  * Roles decorator
@@ -102,6 +126,14 @@ export const GuestProjectIds = createParamDecorator((data: unknown, ctx: Executi
   const request = ctx.switchToHttp().getRequest<Request & { guestProjectIds?: string[] }>();
   return request.guestProjectIds;
 });
+
+/**
+ * RequirePermission (EPIC-06, STORY-028)
+ *
+ * Re-exported here so back-office controllers import it from the same barrel as
+ * `@Public()` / `@SkipTenantGuard()` rather than a deep path.
+ */
+export { RequirePermission, BACKOFFICE_PERMISSION_KEY } from './require-permission.decorator';
 
 /**
  * Export JwtPayload interface for type safety

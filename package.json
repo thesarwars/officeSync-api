@@ -26,7 +26,12 @@
     "db:reset": "./scripts/reset-db.sh",
     "db:backfill:workspace-members": "ts-node -r tsconfig-paths/register scripts/backfill-workspace-members.ts",
     "db:seed:plans": "ts-node -r tsconfig-paths/register scripts/seed-plans.ts",
-    "db:setup:stripe": "ts-node -r tsconfig-paths/register scripts/setup-stripe-products.ts"
+    "db:setup:stripe": "ts-node -r tsconfig-paths/register scripts/setup-stripe-products.ts",
+    "backoffice:create": "ts-node -r tsconfig-paths/register scripts/backoffice-user.ts create",
+    "backoffice:set-password": "ts-node -r tsconfig-paths/register scripts/backoffice-user.ts set-password",
+    "backoffice:set-role": "ts-node -r tsconfig-paths/register scripts/backoffice-user.ts set-role",
+    "backoffice:deactivate": "ts-node -r tsconfig-paths/register scripts/backoffice-user.ts deactivate",
+    "backoffice:list": "ts-node -r tsconfig-paths/register scripts/backoffice-user.ts list"
   },
   "dependencies": {
     "@azure/msal-node": "^3.8.0",
@@ -43,6 +48,7 @@
     "@nestjs/schedule": "^6.0.1",
     "@nestjs/swagger": "^11.2.0",
     "@nestjs/websockets": "^11.1.6",
+    "@node-rs/argon2": "^2.0.2",
     "@socket.io/redis-adapter": "^8.3.0",
     "bullmq": "^5.60.0",
     "class-transformer": "^0.5.1",

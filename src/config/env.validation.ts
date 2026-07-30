@@ -25,6 +25,14 @@ export const envSchema = z.object({
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
   TOKEN_ENCRYPTION_SECRET: z.string().min(32, 'TOKEN_ENCRYPTION_SECRET must be at least 32 characters'),
 
+  // Back-office (EPIC-06)
+  // Optional, not required: EPIC-06 must be purely additive to the customer application,
+  // and a newly-required secret would fail `envSchema.parse()` at boot on every existing
+  // deployment. When it is absent the back office is unavailable (BackofficeAuthGuard
+  // returns 503) while the rest of the API runs unchanged — unconfigured, never open.
+  // Must differ from JWT_SECRET; STORY-037 adds the boot assertion for that.
+  BACKOFFICE_JWT_SECRET: z.string().min(32, 'BACKOFFICE_JWT_SECRET must be at least 32 characters').optional(),
+
   // Logging
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   ENABLE_SWAGGER: z

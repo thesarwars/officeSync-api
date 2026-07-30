@@ -50,6 +50,10 @@ process.env.NODE_ENV = 'test';
 process.env.DB_NAME = TEST_DB_NAME;
 process.env.LOG_LEVEL = 'error';
 process.env.ENABLE_SWAGGER = 'false';
+// BACKOFFICE_JWT_SECRET (EPIC-06) is optional in envSchema — absent, the back office
+// returns 503 rather than taking the API down. Set it here so the integration harness can
+// actually exercise the back-office routes instead of asserting against 503.
+process.env.BACKOFFICE_JWT_SECRET ??= 'test-backoffice-jwt-secret-min-32-characters-long';
 
 /** Connection details for the test database, minus the database name. */
 export const testDbCredentials = {
