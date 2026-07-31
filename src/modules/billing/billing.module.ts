@@ -7,7 +7,7 @@ import { EntitlementsService } from './entitlements.service';
 import { EntitlementsGuestAdapter } from './entitlements-guest.adapter';
 import { GuestEntitlementPort } from '../guest/guest-entitlement.port';
 import { DatabaseModule } from '../../core/db';
-import { STRIPE_CLIENT, STRIPE_API_VERSION } from './stripe.constants';
+import { STRIPE_CLIENT, STRIPE_API_VERSION, STRIPE_PLACEHOLDER_SECRET_KEY } from './stripe.constants';
 import { StripeService } from './stripe.service';
 import { WebhookService } from './webhook.service';
 
@@ -36,9 +36,14 @@ import { WebhookService } from './webhook.service';
       // just means any call that actually reaches Stripe fails at call time.
       // `|| ` (not `??`) on purpose: .env ships STRIPE_SECRET_KEY as an empty
       // string, which is "set" as far as z.string().optional() is concerned.
+      // The placeholder is a named constant because callers that must degrade
+      // instead of failing (EPIC-06's card read) test for it — see
+      // `isStripeConfigured`.
       provide: STRIPE_CLIENT,
       useFactory: (config: ConfigService) =>
-        new Stripe(config.get<string>('STRIPE_SECRET_KEY') || 'sk_test_dummy', { apiVersion: STRIPE_API_VERSION }),
+        new Stripe(config.get<string>('STRIPE_SECRET_KEY') || STRIPE_PLACEHOLDER_SECRET_KEY, {
+          apiVersion: STRIPE_API_VERSION,
+        }),
       inject: [ConfigService],
     },
     StripeService,

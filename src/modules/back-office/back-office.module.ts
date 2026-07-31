@@ -11,6 +11,7 @@ import { BackOfficeTokenService } from './auth/back-office-token.service';
 import { BackOfficeLoginThrottleService } from './auth/back-office-login-throttle.service';
 import { BackOfficeBillingController } from './billing/back-office-billing.controller';
 import { BillingEventsService } from './billing/billing-events.service';
+import { OrganizationBillingService } from './billing/organization-billing.service';
 import { SubscriptionOverviewService } from './billing/subscription-overview.service';
 
 /**
@@ -23,12 +24,14 @@ import { SubscriptionOverviewService } from './billing/subscription-overview.ser
  * fall back to (or be swapped with) the customer `JwtModule`'s secret from `AuthModule` —
  * the two identities must stay cryptographically unrelated. See ADR-001.
  *
- * Does not import `BillingModule`/`WorkspaceModule`: `SubscriptionOverviewService` and
- * `BillingEventsService` (STORY-029/032) query `tenants`/`subscriptions`/`plans`/
- * `billingHistory`/`workspaceMembers` directly through the Drizzle client from
- * `DatabaseModule` — they inject no provider either module exports, so importing
- * them would add an unused edge. STORY-030's Stripe card read is expected to be the
- * first thing in this epic that actually needs `BillingModule`.
+ * Does not import `BillingModule`/`WorkspaceModule`. `SubscriptionOverviewService`,
+ * `BillingEventsService` and `OrganizationBillingService` (STORY-029/030/032) query
+ * `tenants`/`subscriptions`/`plans`/`invoices`/`billingHistory`/`workspaceMembers`/`projects`
+ * directly through the Drizzle client from `DatabaseModule`, so no `WorkspaceModule` edge is
+ * needed. STORY-030 *does* inject two `BillingModule` providers — `StripeService` for the card
+ * read and `EntitlementsService` for `effectiveLimits` — but `BillingModule` is `@Global()`
+ * (EPIC-03 made it so every limit-bound path could reach `EntitlementsService`), so both
+ * resolve here with no import: adding one would be a redundant edge, not a fix.
  *
  * Not `@Global()` and exports nothing: there is deliberately no edge between staff
  * identity and customer identity (no import of/export into `AuthModule`).
@@ -51,6 +54,7 @@ import { SubscriptionOverviewService } from './billing/subscription-overview.ser
     BackOfficeLoginThrottleService,
     SubscriptionOverviewService,
     BillingEventsService,
+    OrganizationBillingService,
   ],
 })
 export class BackOfficeModule {}

@@ -10,8 +10,10 @@ import { permissionsForRole } from '../backoffice-permissions.constants';
 import type { BackofficePermission } from '../backoffice-permissions.constants';
 import type { BackofficeUserContext } from '../backoffice-request.interface';
 import { BillingEventsService } from './billing-events.service';
+import { OrganizationBillingService } from './organization-billing.service';
 import { SubscriptionOverviewService } from './subscription-overview.service';
 import { ListEventsDto } from './dto/list-events.dto';
+import { ListOrgInvoicesDto, OrganizationDetailQueryDto } from './dto/list-org-invoices.dto';
 import { ListSubscriptionsDto } from './dto/list-subscriptions.dto';
 import {
   BillingEventDetailDto,
@@ -21,6 +23,7 @@ import {
   SubscriptionOverviewListResponseDto,
   SubscriptionOverviewSummaryDto,
 } from './dto/billing-responses.dto';
+import { OrganizationBillingDetailDto, OrganizationInvoiceListResponseDto } from './dto/organization-responses.dto';
 
 /**
  * The `GET /back-office/billing/me` response shape (EPIC-06, STORY-028's probe route).
@@ -36,8 +39,8 @@ interface BackofficeMeResponse {
 
 /**
  * Back-office billing reads (EPIC-06): the `me` probe (STORY-028), the cross-tenant
- * subscription overview (STORY-029), and the platform billing-event monitor (STORY-032).
- * STORY-030's per-organization routes are a separate, not-yet-landed addition.
+ * subscription overview (STORY-029), the platform billing-event monitor (STORY-032), and
+ * the per-organization billing detail + invoice history (STORY-030).
  *
  * `@Public()` + `@SkipTenantGuard()` at class level so the three GLOBAL guards
  * (JwtAuthGuard -> TenantGuard -> GuestScopeGuard) step aside: `@Public()` stops
@@ -56,7 +59,12 @@ interface BackofficeMeResponse {
  *
  * `events/event-types` and `events/summary` are registered before `events/:id` so Nest
  * matches those literal segments first — otherwise `ParseUUIDPipe` would 400 them as an
- * attempted `:id`.
+ * attempted `:id`. The same rule governs STORY-030's `organizations/:tenantId[/invoices]`,
+ * which is why they sit **last** in this file: Nest matches in declaration order, so keeping
+ * every parameterized route below every literal one means no literal segment this controller
+ * gains later (`organizations/summary`, say) can be swallowed as a `tenantId`. Anyone adding
+ * such a route must put it above these two; `ParseUUIDPipe` turns the mistake into a loud 400
+ * rather than a silently wrong lookup, but the ordering is what keeps it from happening.
  */
 @ApiTags('Back-office')
 @ApiBearerAuth()
@@ -69,6 +77,7 @@ export class BackOfficeBillingController {
     private readonly auditService: BackOfficeAuditService,
     private readonly subscriptionOverviewService: SubscriptionOverviewService,
     private readonly billingEventsService: BillingEventsService,
+    private readonly organizationBillingService: OrganizationBillingService,
   ) {}
 
   @Get('me')
@@ -344,5 +353,109 @@ export class BackOfficeBillingController {
     });
 
     return event;
+  }
+
+  @Get('organizations/:tenantId')
+  @RequirePermission('organizations.read')
+  @ApiOperation({
+    summary: 'Organization billing detail',
+    description:
+      "Everything the operator needs about one organization's billing: payer and billing contacts, Stripe " +
+      'customer, subscription and effective limits, currency-grouped payment totals, and the card on file. ' +
+      'Contains no workspace content — `projectCount` is a count only. The live Stripe card read degrades to ' +
+      '`cardUnavailable: true` rather than failing the response.',
+  })
+  @ApiParam({ name: 'tenantId', description: 'The viewed organization (tenant) id (uuid)' })
+  @ApiResponse({ status: 200, description: 'Organization billing detail', type: OrganizationBillingDetailDto })
+  @ApiResponse({ status: 401, description: 'Missing, invalid, or non-back-office token' })
+  @ApiResponse({ status: 403, description: "Token valid but the account's role lacks organizations.read" })
+  @ApiResponse({ status: 404, description: 'No such organization, or it is soft-deleted and includeDeleted is unset' })
+  async getOrganization(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Query() query: OrganizationDetailQueryDto,
+    @CurrentBackofficeUser() staff: BackofficeUserContext,
+    @Req() req: Request,
+  ): Promise<OrganizationBillingDetailDto> {
+    const detail = await this.organizationBillingService.getOrganizationDetail(tenantId, {
+      includeDeleted: query.includeDeleted,
+    });
+    if (!detail) {
+      throw new NotFoundException('Organization not found');
+    }
+
+    // Audited only now that the read succeeded: a 404 must not leave a row claiming this
+    // organization's billing was viewed. This route and the one below are the first in the
+    // epic whose audit rows carry a real `tenant_id` — every earlier route is cross-tenant and
+    // logs `null` (see BackOfficeAuditEntry). `logRead` swallows its own failures, so a broken
+    // audit write cannot turn a successful staff read into a 500.
+    const { ip, userAgent } = BackOfficeAuditService.extractRequestMetadata(req);
+    await this.auditService.logRead({
+      actorId: staff.id,
+      tenantId: detail.organization.id,
+      action: 'billing.organization.read',
+      entityType: 'tenant',
+      entityId: detail.organization.id,
+      route: `${req.method} ${req.originalUrl.split('?')[0]}`,
+      context: {
+        includeDeleted: query.includeDeleted ?? false,
+        deleted: detail.organization.deletedAt !== null,
+        subscriptionStatus: detail.subscription.status,
+        cardUnavailable: detail.cardUnavailable,
+      },
+      ip,
+      userAgent,
+    });
+
+    return detail;
+  }
+
+  @Get('organizations/:tenantId/invoices')
+  @RequirePermission('organizations.read')
+  @ApiOperation({
+    summary: 'Organization invoice history',
+    description:
+      "That organization's invoices, paginated, newest first, optionally filtered by status. Amounts stay in " +
+      'their own currency — this route does no summing.',
+  })
+  @ApiParam({ name: 'tenantId', description: 'The viewed organization (tenant) id (uuid)' })
+  @ApiResponse({ status: 200, description: 'Paginated invoice history', type: OrganizationInvoiceListResponseDto })
+  @ApiResponse({ status: 401, description: 'Missing, invalid, or non-back-office token' })
+  @ApiResponse({ status: 403, description: "Token valid but the account's role lacks organizations.read" })
+  @ApiResponse({ status: 404, description: 'No such organization, or it is soft-deleted and includeDeleted is unset' })
+  async listOrganizationInvoices(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Query() query: ListOrgInvoicesDto,
+    @CurrentBackofficeUser() staff: BackofficeUserContext,
+    @Req() req: Request,
+  ): Promise<OrganizationInvoiceListResponseDto> {
+    const result = await this.organizationBillingService.listOrganizationInvoices(tenantId, query);
+    if (!result) {
+      throw new NotFoundException('Organization not found');
+    }
+
+    // Same real-`tenant_id` attribution as the detail route, under its own action so the two
+    // reads stay distinguishable in the audit trail.
+    const { ip, userAgent } = BackOfficeAuditService.extractRequestMetadata(req);
+    await this.auditService.logRead({
+      actorId: staff.id,
+      tenantId,
+      action: 'billing.organization.invoices.list',
+      entityType: 'tenant',
+      entityId: tenantId,
+      route: `${req.method} ${req.originalUrl.split('?')[0]}`,
+      context: {
+        filters: {
+          status: query.status ?? null,
+          includeDeleted: query.includeDeleted ?? false,
+        },
+        page: query.page ?? 1,
+        limit: query.limit ?? 10,
+        total: result.meta.total,
+      },
+      ip,
+      userAgent,
+    });
+
+    return result;
   }
 }

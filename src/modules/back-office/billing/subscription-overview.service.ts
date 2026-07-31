@@ -29,9 +29,13 @@ const isRealStatus = (status: SubscriptionOverviewStatus): status is Subscriptio
  * rather than querying it: this is a reporting read, not entitlement enforcement (that stays
  * `EntitlementsService`'s job, per EPIC-06's technical notes), and must never depend on the
  * `free` plan row existing in a given environment.
+ *
+ * Exported so `OrganizationBillingService` (STORY-030) shows the same identity on the detail
+ * page as the list shows in its row — one workspace cannot be `free`/`Free` in one place and
+ * something else in the other.
  */
-const FREE_PLAN_CODE = 'free';
-const FREE_PLAN_NAME = 'Free';
+export const FREE_PLAN_CODE = 'free';
+export const FREE_PLAN_NAME = 'Free';
 /** Currency shown for a tenant with no plan to read a currency from. */
 const DEFAULT_CURRENCY = 'USD';
 
@@ -321,7 +325,14 @@ export class SubscriptionOverviewService {
       this.db
         .select({
           currency: plans.currency,
-          amountCents: sql<number>`COALESCE(SUM(${normalizedMonthlyAmount}), 0)::int`,
+          // `::bigint`, not `::int`: this sums one bucket's normalized monthly list price across
+          // *every* matching organization, so unlike the per-row amount it is unbounded by the
+          // int4 range. `SUM(integer)` is already `bigint` in Postgres; casting it back down
+          // raises `22003 integer out of range` at ~$21.4M/month in USD — and far less in a
+          // zero-decimal currency — which would 500 the whole summary rather than return a wrong
+          // number. Clamped to the largest exactly-representable JS integer because that is what
+          // it is serialized as. The driver returns int8 as a string, hence the conversion below.
+          amountCents: sql<string>`LEAST(COALESCE(SUM(${normalizedMonthlyAmount}), 0), ${Number.MAX_SAFE_INTEGER})::bigint`,
           organizations: sql<number>`count(*)::int`,
         })
         .from(tenants)
@@ -339,7 +350,8 @@ export class SubscriptionOverviewService {
       byPlan,
       normalizedMonthlyByCurrency: byCurrency.map((row) => ({
         currency: row.currency ?? DEFAULT_CURRENCY,
-        amountCents: row.amountCents,
+        // `bigint` arrives as a string from the driver — see the cast in the query above.
+        amountCents: Number(row.amountCents),
         organizations: row.organizations,
       })),
       payingOrganizations: counters?.payingOrganizations ?? 0,
@@ -541,7 +553,14 @@ export class SubscriptionOverviewService {
           isNull(workspaceMembers.deletedAt),
         ),
       )
-      .orderBy(asc(workspaceMembers.tenantId), asc(workspaceMembers.createdAt));
+      // `id` is a real tiebreaker, not decoration. A tenant can hold more than one `owner`
+      // membership (`workspace_members_one_owner_per_user` is unique on `user_id`, not on
+      // `tenant_id`), and `scripts/backfill-workspace-members.ts` inserts every membership in one
+      // statement, so backfilled rows share a `created_at` to the microsecond. Without this,
+      // `DISTINCT ON` picks an arbitrary one of them — and `OrganizationBillingService`, which
+      // orders by `(created_at, id)`, would name a different person as the payer for the same
+      // workspace on the detail page.
+      .orderBy(asc(workspaceMembers.tenantId), asc(workspaceMembers.createdAt), asc(workspaceMembers.id));
 
     return new Map(rows.map((row) => [row.tenantId, { payerEmail: row.payerEmail, payerName: row.payerName }]));
   }
