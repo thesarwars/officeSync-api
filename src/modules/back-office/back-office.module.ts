@@ -12,6 +12,7 @@ import { BackOfficeLoginThrottleService } from './auth/back-office-login-throttl
 import { BackOfficeBillingController } from './billing/back-office-billing.controller';
 import { BillingEventsService } from './billing/billing-events.service';
 import { OrganizationBillingService } from './billing/organization-billing.service';
+import { SubscriptionActivityService } from './billing/subscription-activity.service';
 import { SubscriptionOverviewService } from './billing/subscription-overview.service';
 
 /**
@@ -25,7 +26,8 @@ import { SubscriptionOverviewService } from './billing/subscription-overview.ser
  * the two identities must stay cryptographically unrelated. See ADR-001.
  *
  * Does not import `BillingModule`/`WorkspaceModule`. `SubscriptionOverviewService`,
- * `BillingEventsService` and `OrganizationBillingService` (STORY-029/030/032) query
+ * `BillingEventsService`, `OrganizationBillingService` and `SubscriptionActivityService`
+ * (STORY-029/030/031/032) query
  * `tenants`/`subscriptions`/`plans`/`invoices`/`billingHistory`/`workspaceMembers`/`projects`
  * directly through the Drizzle client from `DatabaseModule`, so no `WorkspaceModule` edge is
  * needed. STORY-030 *does* inject two `BillingModule` providers — `StripeService` for the card
@@ -55,6 +57,7 @@ import { SubscriptionOverviewService } from './billing/subscription-overview.ser
     SubscriptionOverviewService,
     BillingEventsService,
     OrganizationBillingService,
+    SubscriptionActivityService,
   ],
 })
 export class BackOfficeModule {}

@@ -1,17 +1,9 @@
-import {
-  ArrayMaxSize,
-  IsArray,
-  IsBoolean,
-  IsDateString,
-  IsOptional,
-  IsString,
-  IsUUID,
-  MaxLength,
-} from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 import { PaginationDto } from '../../../../common/dto/pagination.dto';
+import { IsParsableDateString } from '../../../../common/validators/parsable-date.validator';
 
 /** How many `eventType` values a single request may repeat (STORY-032: "a sane length"). */
 const MAX_EVENT_TYPE_FILTERS = 20;
@@ -46,12 +38,14 @@ export class ListEventsDto extends PaginationDto {
 
   @ApiPropertyOptional({ description: 'occurred_at range start (ISO 8601, inclusive)' })
   @IsOptional()
-  @IsDateString()
+  @IsParsableDateString()
   from?: string;
 
-  @ApiPropertyOptional({ description: 'occurred_at range end (ISO 8601, inclusive)' })
+  @ApiPropertyOptional({
+    description: 'occurred_at range end (ISO 8601, inclusive). A date-only value covers that whole day.',
+  })
   @IsOptional()
-  @IsDateString()
+  @IsParsableDateString()
   to?: string;
 
   @ApiPropertyOptional({

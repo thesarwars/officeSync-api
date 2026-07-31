@@ -11,7 +11,9 @@ import type { BackofficePermission } from '../backoffice-permissions.constants';
 import type { BackofficeUserContext } from '../backoffice-request.interface';
 import { BillingEventsService } from './billing-events.service';
 import { OrganizationBillingService } from './organization-billing.service';
+import { SubscriptionActivityService } from './subscription-activity.service';
 import { SubscriptionOverviewService } from './subscription-overview.service';
+import { ListActivityDto } from './dto/list-activity.dto';
 import { ListEventsDto } from './dto/list-events.dto';
 import { ListOrgInvoicesDto, OrganizationDetailQueryDto } from './dto/list-org-invoices.dto';
 import { ListSubscriptionsDto } from './dto/list-subscriptions.dto';
@@ -23,7 +25,11 @@ import {
   SubscriptionOverviewListResponseDto,
   SubscriptionOverviewSummaryDto,
 } from './dto/billing-responses.dto';
-import { OrganizationBillingDetailDto, OrganizationInvoiceListResponseDto } from './dto/organization-responses.dto';
+import {
+  OrganizationActivityListResponseDto,
+  OrganizationBillingDetailDto,
+  OrganizationInvoiceListResponseDto,
+} from './dto/organization-responses.dto';
 
 /**
  * The `GET /back-office/billing/me` response shape (EPIC-06, STORY-028's probe route).
@@ -40,7 +46,7 @@ interface BackofficeMeResponse {
 /**
  * Back-office billing reads (EPIC-06): the `me` probe (STORY-028), the cross-tenant
  * subscription overview (STORY-029), the platform billing-event monitor (STORY-032), and
- * the per-organization billing detail + invoice history (STORY-030).
+ * the per-organization billing detail + invoice history (STORY-030) + activity timeline (STORY-031).
  *
  * `@Public()` + `@SkipTenantGuard()` at class level so the three GLOBAL guards
  * (JwtAuthGuard -> TenantGuard -> GuestScopeGuard) step aside: `@Public()` stops
@@ -56,6 +62,10 @@ interface BackofficeMeResponse {
  * "authenticated is enough", so omitting it here would be a silent, easy-to-miss widening
  * the moment a narrower role is introduced — and on `events/:id` it would actively defeat
  * the `events.payload.read` split a `read_only` account is meant to be denied.
+ *
+ * STORY-031's `organizations/:tenantId/activity` sits beside STORY-030's two organization routes and
+ * carries the same `organizations.read` permission and the same 404 rule — enforced by delegating to
+ * `OrganizationBillingService.isOrganizationVisible`, not by a second lookup here.
  *
  * `events/event-types` and `events/summary` are registered before `events/:id` so Nest
  * matches those literal segments first — otherwise `ParseUUIDPipe` would 400 them as an
@@ -78,6 +88,7 @@ export class BackOfficeBillingController {
     private readonly subscriptionOverviewService: SubscriptionOverviewService,
     private readonly billingEventsService: BillingEventsService,
     private readonly organizationBillingService: OrganizationBillingService,
+    private readonly subscriptionActivityService: SubscriptionActivityService,
   ) {}
 
   @Get('me')
@@ -446,6 +457,62 @@ export class BackOfficeBillingController {
       context: {
         filters: {
           status: query.status ?? null,
+          includeDeleted: query.includeDeleted ?? false,
+        },
+        page: query.page ?? 1,
+        limit: query.limit ?? 10,
+        total: result.meta.total,
+      },
+      ip,
+      userAgent,
+    });
+
+    return result;
+  }
+
+  @Get('organizations/:tenantId/activity')
+  @RequirePermission('organizations.read')
+  @ApiOperation({
+    summary: 'Organization subscription activity timeline',
+    description:
+      "That organization's `billing_history` rows projected into a readable subscription story — started, " +
+      'plan changed (both sides), status changed (both sides), renewed, cancellation scheduled/reverted, ' +
+      'canceled, invoices paid/failed, card changed. One-for-one with `billing_history`: an event with no ' +
+      "narrative is still returned as `kind: 'other'`, so the client decides what to hide. Best-effort by " +
+      'design — a malformed payload degrades to `other` rather than failing the page.',
+  })
+  @ApiParam({ name: 'tenantId', description: 'The viewed organization (tenant) id (uuid)' })
+  @ApiResponse({ status: 200, description: 'Paginated activity timeline', type: OrganizationActivityListResponseDto })
+  @ApiResponse({ status: 401, description: 'Missing, invalid, or non-back-office token' })
+  @ApiResponse({ status: 403, description: "Token valid but the account's role lacks organizations.read" })
+  @ApiResponse({ status: 404, description: 'No such organization, or it is soft-deleted and includeDeleted is unset' })
+  async listOrganizationActivity(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Query() query: ListActivityDto,
+    @CurrentBackofficeUser() staff: BackofficeUserContext,
+    @Req() req: Request,
+  ): Promise<OrganizationActivityListResponseDto> {
+    const result = await this.subscriptionActivityService.listActivity(tenantId, query);
+    if (!result) {
+      throw new NotFoundException('Organization not found');
+    }
+
+    // Same real-`tenant_id` attribution as the two routes above, under its own action, and
+    // written only after the read succeeded — a 404 must not leave a row claiming this
+    // organization's activity was viewed.
+    const { ip, userAgent } = BackOfficeAuditService.extractRequestMetadata(req);
+    await this.auditService.logRead({
+      actorId: staff.id,
+      tenantId,
+      action: 'billing.organization.activity.list',
+      entityType: 'tenant',
+      entityId: tenantId,
+      route: `${req.method} ${req.originalUrl.split('?')[0]}`,
+      context: {
+        filters: {
+          kind: query.kind ?? null,
+          from: query.from ?? null,
+          to: query.to ?? null,
           includeDeleted: query.includeDeleted ?? false,
         },
         page: query.page ?? 1,

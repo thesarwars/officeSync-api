@@ -1,8 +1,9 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiExtraModels, ApiProperty, getSchemaPath } from '@nestjs/swagger';
 
 import type { PlanLimits } from '../../../billing/schema/billing.schema';
 import { invoiceStatusEnum, planIntervalEnum } from '../../../billing/schema/billing.schema';
 import { tenantStatusEnum } from '../../../tenant/schema/tenant.schema';
+import { ACTIVITY_KINDS } from '../activity-mapper';
 import { PaginationMetaDto } from './billing-responses.dto';
 import { SUBSCRIPTION_OVERVIEW_STATUS_VALUES } from './list-subscriptions.dto';
 
@@ -256,4 +257,104 @@ export class OrganizationInvoiceListResponseDto {
 
   @ApiProperty({ type: PaginationMetaDto })
   meta: PaginationMetaDto;
+}
+
+/**
+ * One side of a `plan.changed` transition (STORY-031). Every field but `stripePriceId` is
+ * `null` when the price id maps to no local plan — the raw id is then the only fact known.
+ */
+export class OrganizationActivityPlanRefDto {
+  @ApiProperty({ nullable: true, description: 'null when the Stripe price id maps to no local plan' })
+  planCode: string | null;
+
+  @ApiProperty({ nullable: true })
+  planName: string | null;
+
+  @ApiProperty({
+    enum: planIntervalEnum.enumValues,
+    nullable: true,
+    description: 'Derived from which price id matched (monthly vs yearly), not from plans.interval',
+  })
+  interval: (typeof planIntervalEnum.enumValues)[number] | null;
+
+  @ApiProperty({ nullable: true })
+  stripePriceId: string | null;
+}
+
+/**
+ * One line of `GET /back-office/billing/organizations/:tenantId/activity` (STORY-031).
+ *
+ * A best-effort projection of a stored Stripe event, not a financial ledger: anything the
+ * payload does not support degrades to `kind: 'other'` with the raw `eventType` as its title.
+ */
+@ApiExtraModels(OrganizationActivityPlanRefDto)
+export class OrganizationActivityItemDto {
+  @ApiProperty({ description: 'The source billing_history row id' })
+  id: string;
+
+  @ApiProperty()
+  occurredAt: Date;
+
+  @ApiProperty({ enum: ACTIVITY_KINDS, description: 'Derived from the payload on every read — never stored' })
+  kind: (typeof ACTIVITY_KINDS)[number];
+
+  @ApiProperty()
+  title: string;
+
+  @ApiProperty({ nullable: true })
+  detail: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      'The before side: a plan reference on `plan.changed`, a raw Stripe status string on ' +
+      '`status.changed`, null otherwise',
+    oneOf: [{ type: 'string' }, { $ref: getSchemaPath(OrganizationActivityPlanRefDto) }],
+  })
+  from: string | OrganizationActivityPlanRefDto | null;
+
+  @ApiProperty({
+    nullable: true,
+    description: 'The after side, in the same shapes as `from`',
+    oneOf: [{ type: 'string' }, { $ref: getSchemaPath(OrganizationActivityPlanRefDto) }],
+  })
+  to: string | OrganizationActivityPlanRefDto | null;
+
+  @ApiProperty({ nullable: true, description: 'Invoice events only, in minor units' })
+  amountCents: number | null;
+
+  @ApiProperty({ nullable: true })
+  currency: string | null;
+
+  @ApiProperty({ description: 'The raw Stripe event type this line was derived from' })
+  eventType: string;
+
+  @ApiProperty({ nullable: true })
+  stripeEventId: string | null;
+
+  @ApiProperty({ nullable: true, description: "The invoice's hosted URL, when the source event carries one" })
+  invoiceUrl: string | null;
+}
+
+/**
+ * `PaginationMetaDto` plus `truncated` (STORY-031). `kind` is derived from the payload rather
+ * than stored, so a filtered read can only see a bounded window of history — this is how the
+ * response says that `total` is a lower bound and `hasNextPage: false` describes the window
+ * rather than the whole timeline.
+ */
+export class OrganizationActivityMetaDto extends PaginationMetaDto {
+  @ApiProperty({
+    description:
+      'The kind filter reached the row-scan ceiling, so older history was not examined. ' +
+      '`total` is a lower bound. Always false on an unfiltered read.',
+  })
+  truncated: boolean;
+}
+
+export class OrganizationActivityListResponseDto {
+  @ApiProperty({ type: [OrganizationActivityItemDto] })
+  data: OrganizationActivityItemDto[];
+
+  @ApiProperty({ type: OrganizationActivityMetaDto })
+  meta: OrganizationActivityMetaDto;
 }

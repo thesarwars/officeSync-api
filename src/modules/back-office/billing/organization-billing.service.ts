@@ -185,8 +185,12 @@ export interface OrganizationInvoiceRow {
   createdAt: Date;
 }
 
-/** Soft-deleted organizations are hidden unless the caller asks for them explicitly. */
-interface OrganizationReadOptions {
+/**
+ * Soft-deleted organizations are hidden unless the caller asks for them explicitly. Exported
+ * for `SubscriptionActivityService` (STORY-031), which resolves visibility through this
+ * service rather than re-querying `tenants` itself.
+ */
+export interface OrganizationReadOptions {
   includeDeleted?: boolean;
 }
 
@@ -378,6 +382,21 @@ export class OrganizationBillingService {
     ]);
 
     return createPaginatedResponse(data, total, page, limit);
+  }
+
+  /**
+   * Whether this organization is visible to a back-office read under `opts` — `false` when
+   * there is no such tenant, or when it is soft-deleted and the caller did not ask for deleted
+   * records. The single rule behind every 404 on this organization's page.
+   *
+   * Exists so a sibling read (STORY-031's activity timeline) can 404 identically without
+   * re-implementing the query. It deliberately delegates to the *same* private resolver the
+   * detail and invoice routes use — a second visibility query, however small, is a second
+   * place for the rule to drift, and then the detail page, the invoices tab and the activity
+   * tab could disagree about whether an organization exists.
+   */
+  async isOrganizationVisible(tenantId: string, opts: OrganizationReadOptions = {}): Promise<boolean> {
+    return (await this.fetchOrganizationRow(tenantId, opts)) !== null;
   }
 
   /** `tenants LEFT JOIN subscriptions LEFT JOIN plans` — the left joins are what keep a Free organization visible. */

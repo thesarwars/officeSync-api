@@ -491,6 +491,53 @@ describe('STORY-029 + STORY-032 back-office billing lists', () => {
     expect(rows.find((r) => r.id === evtBenign.id)?.severity).toBe('info');
   });
 
+  it('9b. inclusive `to`: a date-only bound covers the whole day, alone and paired with a same-day `from` (STORY-031 shared fix)', async () => {
+    // `billing-events.service.ts` shares `parseRangeBound` with the activity timeline: a
+    // date-only value parses to midnight UTC, and before the fix an inclusive `?to=2026-05-01`
+    // therefore excluded every event on that day after 00:00:00.
+    const staff = await createBackofficeUser({ role: 'support' });
+    const auth = backofficeBearer(staff.id);
+    const tenant = await createTenant(ctx.db);
+
+    const DAY_ONLY = '2026-05-01';
+    const midnight = await createBillingEvent(tenant.id, { occurredAt: new Date(`${DAY_ONLY}T00:00:00.000Z`) });
+    const midday = await createBillingEvent(tenant.id, { occurredAt: new Date(`${DAY_ONLY}T12:00:00.000Z`) });
+    const lastSecond = await createBillingEvent(tenant.id, { occurredAt: new Date(`${DAY_ONLY}T23:59:59.000Z`) });
+    // One millisecond into the next day — proves the inclusive bound stops at end-of-day rather
+    // than reading forever.
+    const nextDay = await createBillingEvent(tenant.id, { occurredAt: new Date('2026-05-02T00:00:00.001Z') });
+
+    const withinTheDay = [midnight.id, midday.id, lastSecond.id].sort();
+
+    const toOnlyRes = await request(ctx.server)
+      .get(EVENTS_ROUTE)
+      .query({ to: DAY_ONLY, limit: 100 })
+      .set('Authorization', auth);
+    expect(toOnlyRes.status).toBe(200);
+    const toOnlyIds = body<PaginatedResponse<BillingEventListItem>>(toOnlyRes)
+      .data.data.map((r) => r.id)
+      .filter((id) => [midnight.id, midday.id, lastSecond.id, nextDay.id].includes(id));
+    expect(toOnlyIds.sort()).toEqual(withinTheDay);
+
+    const fromAndToRes = await request(ctx.server)
+      .get(EVENTS_ROUTE)
+      .query({ from: DAY_ONLY, to: DAY_ONLY, limit: 100 })
+      .set('Authorization', auth);
+    expect(fromAndToRes.status).toBe(200);
+    expect(
+      body<PaginatedResponse<BillingEventListItem>>(fromAndToRes)
+        .data.data.map((r) => r.id)
+        .sort(),
+    ).toEqual(withinTheDay);
+
+    // Each of these is a valid ISO 8601 date string that `new Date()` cannot parse — before the
+    // fix it reached Drizzle as an Invalid Date and 500'd instead of 400ing.
+    for (const query of [{ from: '2026-366' }, { from: '2026-W53' }, { to: '20260231' }]) {
+      const res = await request(ctx.server).get(EVENTS_ROUTE).query(query).set('Authorization', auth);
+      expect(res.status).toBe(400);
+    }
+  });
+
   it('10. redaction over HTTP: secrets/PII/card/unknown key never reach the response body', async () => {
     const staff = await createBackofficeUser({ role: 'support' }); // support holds events.payload.read
     const auth = backofficeBearer(staff.id);

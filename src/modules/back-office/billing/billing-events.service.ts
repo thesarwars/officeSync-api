@@ -4,6 +4,7 @@ import { Logger } from 'nestjs-pino';
 
 import { DRIZZLE_CLIENT } from '../../../core/db';
 import type { Database } from '../../../core/db';
+import { parseRangeBound } from '../../../common/validators/parsable-date.validator';
 import { createPaginatedResponse } from '../../../common/dto/pagination.dto';
 import type { PaginatedResponse } from '../../../common/dto/pagination.dto';
 import { billingHistory } from '../../billing/schema/billing.schema';
@@ -85,7 +86,12 @@ const FAILURE_EVENT_TYPES = [
   'charge.expired',
 ] as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/**
+ * Exported for `activity-mapper.ts` (STORY-031), which narrows the same `unknown` payloads
+ * this service does. Deliberately one implementation: two copies of "is this a plain object"
+ * would be two places for the payload-narrowing rules to drift.
+ */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -142,18 +148,27 @@ export function deriveBillingEventSeverity(eventType: string, payload: unknown):
   return 'info';
 }
 
-function extractDataObject(payload: unknown): Record<string, unknown> | undefined {
+/** `event.data.object` when the payload is a readable Stripe event — exported for STORY-031. */
+export function extractDataObject(payload: unknown): Record<string, unknown> | undefined {
   if (!isRecord(payload) || !isRecord(payload.data)) return undefined;
   return isRecord(payload.data.object) ? payload.data.object : undefined;
 }
 
-function extractAmountCents(object: Record<string, unknown> | undefined): number | null {
+/**
+ * Money off a Stripe object, in minor units. Exported and reused by STORY-031's activity
+ * mapper so the monitor and the per-organization timeline report the *same* number for the
+ * same event — the field precedence below (`amount_due` before `amount_paid`) is a choice,
+ * and having it live in one place is what keeps the two surfaces from disagreeing about
+ * what a partially-paid invoice was worth.
+ */
+export function extractAmountCents(object: Record<string, unknown> | undefined): number | null {
   if (!object) return null;
   const candidate = object.amount_due ?? object.amount_paid ?? object.amount_captured ?? object.amount;
   return typeof candidate === 'number' ? candidate : null;
 }
 
-function extractCurrency(object: Record<string, unknown> | undefined): string | null {
+/** Upper-cased to match how `invoices.currency` is stored — exported for STORY-031. */
+export function extractCurrency(object: Record<string, unknown> | undefined): string | null {
   if (!object || typeof object.currency !== 'string') return null;
   return object.currency.toUpperCase();
 }
@@ -167,11 +182,16 @@ export interface BillingEventDescription {
 /**
  * One-line description + amount/currency for a billing event.
  *
- * // STORY-031: this duplicates the "describe this event" job `activity-mapper.ts` is
- * // meant to own for the per-organization activity timeline. It's kept small and
- * // self-contained here rather than reaching into a file STORY-031 hasn't created yet.
- * // STORY-031 should delete this function and have both the monitor and the timeline
- * // call the shared mapper instead, so the two surfaces can't drift into two vocabularies.
+ * // STORY-031 (done, partially): `activity-mapper.ts` now exists and owns the richer
+ * // "describe this event" job for the per-organization timeline, but this function was
+ * // **not** deleted in favour of it. The two answer different questions — the monitor wants
+ * // one cross-tenant line per Stripe event, the timeline wants a from→to narrative with a
+ * // closed `kind` set — and folding them together would either change the monitor's
+ * // summaries (which STORY-032's spec pins) or drag the monitor's vocabulary into the
+ * // timeline. What *is* shared is the layer where drift would actually hurt: `isRecord`,
+ * // `extractDataObject`, `extractAmountCents` and `extractCurrency` are exported from this
+ * // file and reused by the mapper, so the two surfaces cannot report different money or
+ * // narrow the same payload differently. Merging the descriptions themselves stays open.
  * The `switch` mirrors `WebhookService.handleEvent`'s case list (`billing/webhook.service.ts`)
  * plus two additions (`invoice.uncollectible`, the `charge.failed` family) that webhook
  * processing doesn't special-case but this monitor's severity rule does.
@@ -448,11 +468,11 @@ export class BillingEventsService {
     }
 
     if (query.from) {
-      conditions.push(gte(billingHistory.occurredAt, new Date(query.from)));
+      conditions.push(gte(billingHistory.occurredAt, parseRangeBound(query.from, 'start')));
     }
 
     if (query.to) {
-      conditions.push(lte(billingHistory.occurredAt, new Date(query.to)));
+      conditions.push(lte(billingHistory.occurredAt, parseRangeBound(query.to, 'end')));
     }
 
     if (query.onlyFailures) {
