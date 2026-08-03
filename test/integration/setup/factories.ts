@@ -12,6 +12,7 @@ import type { Database } from '../../../src/core/db';
 import {
   comments,
   files,
+  invoices,
   notes,
   plans,
   projectLabels,
@@ -273,6 +274,23 @@ export async function createProjectUpdate(
   const [row] = await db
     .insert(projectUpdates)
     .values({ ...args, body: uniq('update body'), ...overrides })
+    .returning();
+  return row;
+}
+
+/** EPIC-04 (STORY-025): a billing invoice row for a tenant. */
+export async function createInvoice(db: Database, tenantId: string, overrides: Partial<Insert<typeof invoices>> = {}) {
+  const [row] = await db
+    .insert(invoices)
+    .values({
+      tenantId,
+      stripeInvoiceId: uniq('in'),
+      amountDue: 1000,
+      amountPaid: 1000,
+      currency: 'USD',
+      status: 'paid',
+      ...overrides,
+    })
     .returning();
   return row;
 }

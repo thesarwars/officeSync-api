@@ -37,6 +37,7 @@ describe('STORY-018 plans seed', () => {
       maxUsers: 3,
       maxProjects: 1,
       maxTasks: 50,
+      maxGuestsTotal: 0,
       maxGuestsPerProject: 0,
       historyDays: 90,
       guestsEnabled: false,
@@ -46,13 +47,25 @@ describe('STORY-018 plans seed', () => {
     expect(free.maxUsers).toBe(3);
 
     const pro = rows.find((r) => r.code === 'pro')!;
-    expect(pro.limits).toMatchObject({ maxProjects: 10, historyDays: null, guestsEnabled: true });
+    expect(pro.limits).toMatchObject({
+      maxProjects: 10,
+      historyDays: null,
+      guestsEnabled: true,
+      maxGuestsTotal: 10, // workspace-wide guest cap (PRD: Pro = 10 total)
+    });
     expect(pro.priceAmount).toBe(1000);
-    expect(pro.priceAmountYearly).toBe(11000);
+    expect(pro.priceAmountYearly).toBe(10200); // 15% off 12× monthly
 
-    // Business/Enterprise carry unlimited (null) numeric limits.
+    // Business/Enterprise carry unlimited (null) numeric limits; Business gains a
+    // 15%-off yearly price (STORY-023 / catalog update).
     const business = rows.find((r) => r.code === 'business')!;
-    expect(business.limits).toMatchObject({ maxUsers: null, maxProjects: null, maxTasks: null });
+    expect(business.limits).toMatchObject({
+      maxUsers: null,
+      maxProjects: null,
+      maxTasks: null,
+      maxGuestsTotal: null,
+    });
+    expect(business.priceAmountYearly).toBe(25500); // 15% off 12× monthly
   });
 
   it('is idempotent — a second run upserts, never duplicates', async () => {

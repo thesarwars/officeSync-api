@@ -1,7 +1,7 @@
 import './env';
 
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
+import { Test, TestingModuleBuilder } from '@nestjs/testing';
 import { sql } from 'drizzle-orm';
 import { sign } from 'jsonwebtoken';
 import type { Server } from 'http';
@@ -34,11 +34,18 @@ export interface TestContext {
  * they do in production; the global JwtAuthGuard and TenantGuard come from
  * AppModule itself and are deliberately left in place — tenancy behaviour is
  * what most of these tests are asserting.
+ *
+ * `configure` lets a test override a provider (e.g. swap STRIPE_CLIENT for a
+ * stub so it never reaches the network) before the module compiles.
  */
-export async function createTestApp(): Promise<TestContext> {
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+export async function createTestApp(
+  configure?: (builder: TestingModuleBuilder) => TestingModuleBuilder,
+): Promise<TestContext> {
+  let builder = Test.createTestingModule({ imports: [AppModule] });
+  if (configure) builder = configure(builder);
+  const moduleRef = await builder.compile();
 
-  const app = moduleRef.createNestApplication({ logger: false });
+  const app = moduleRef.createNestApplication({ logger: false, rawBody: true });
   app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidUnknownValues: false }));
 
   // Bind an ephemeral port rather than just init(): supertest calls listen(0)

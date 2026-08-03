@@ -25,7 +25,8 @@
     "db:studio": "drizzle-kit studio",
     "db:reset": "./scripts/reset-db.sh",
     "db:backfill:workspace-members": "ts-node -r tsconfig-paths/register scripts/backfill-workspace-members.ts",
-    "db:seed:plans": "ts-node -r tsconfig-paths/register scripts/seed-plans.ts"
+    "db:seed:plans": "ts-node -r tsconfig-paths/register scripts/seed-plans.ts",
+    "db:setup:stripe": "ts-node -r tsconfig-paths/register scripts/setup-stripe-products.ts"
   },
   "dependencies": {
     "@azure/msal-node": "^3.8.0",
@@ -61,6 +62,7 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "socket.io": "^4.8.1",
+    "stripe": "^22.3.2",
     "swagger-ui-express": "^5.0.1",
     "uuid": "^11.1.0",
     "zod": "^4.1.11"

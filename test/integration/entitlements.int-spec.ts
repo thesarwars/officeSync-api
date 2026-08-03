@@ -165,6 +165,30 @@ describe('STORY-019 entitlements', () => {
       await expect(entitlements.assertCanInviteGuest(tenant.id, project.id)).resolves.toBeUndefined();
     });
 
+    it('blocks a new guest once the workspace-wide total cap is reached', async () => {
+      const tenant = await createTenant(ctx.db);
+      const owner = await createUser(ctx.db, tenant.id, { role: 'owner' });
+      const projectB = await createProject(ctx.db, { tenantId: tenant.id, createdBy: owner.id });
+      await subscribeTenant(ctx.db, tenant.id, 'pro'); // guests enabled, per-project 1
+      // Tighten just the total cap to 1 via override so the test stays small.
+      await ctx.db
+        .update(subscriptions)
+        .set({ limitsOverride: { maxGuestsTotal: 1 } })
+        .where(eq(subscriptions.tenantId, tenant.id));
+
+      // One active guest → the workspace is at its total cap.
+      const guest = await createUser(ctx.db, null, { role: 'member' });
+      await ctx.db
+        .insert(workspaceMembers)
+        .values({ tenantId: tenant.id, userId: guest.id, role: 'guest', status: 'active', joinedAt: new Date() });
+
+      // A new guest on a DIFFERENT project (per-project count is 0, so that cap is
+      // fine) is still blocked by the workspace-wide total.
+      await expect(entitlements.assertCanInviteGuest(tenant.id, projectB.id)).rejects.toMatchObject({
+        response: { code: 'LIMIT_GUESTS' },
+      });
+    });
+
     it('enforces the storage quota', async () => {
       const tenant = await createTenant(ctx.db);
       const owner = await createUser(ctx.db, tenant.id, { role: 'owner' });

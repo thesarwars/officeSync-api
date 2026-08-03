@@ -11,6 +11,7 @@ export type PlanLimits = {
   maxUsers: number | null;
   maxProjects: number | null;
   maxTasks: number | null;
+  maxGuestsTotal: number | null; // workspace-wide guest cap; null = unlimited
   maxGuestsPerProject: number | null;
   storageBytes: number | null;
   historyDays: number | null; // null = unlimited history
@@ -160,6 +161,9 @@ export const billingHistory = pgTable('billing_history', {
     .references(() => tenants.id, { onDelete: 'cascade' }),
   eventType: text('event_type').notNull(),
   payload: text('payload').$type<Record<string, any>>(),
+  // Stripe webhook event id (EPIC-04, STORY-024). Unique so a replayed/retried
+  // webhook delivery is a no-op — see WebhookService.handleEvent.
+  stripeEventId: text('stripe_event_id').unique(),
   occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

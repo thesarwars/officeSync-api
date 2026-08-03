@@ -10,7 +10,10 @@ import * as cors from 'cors';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // rawBody: true — the Stripe webhook (POST /billing/webhook) needs the exact
+  // request bytes to verify the `Stripe-Signature` header; Nest stashes them on
+  // req.rawBody alongside the normal parsed req.body.
+  const app = await NestFactory.create(AppModule, { rawBody: true });
 
   const config = app.get(ConfigService);
 

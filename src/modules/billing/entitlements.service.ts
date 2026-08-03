@@ -168,6 +168,16 @@ export class EntitlementsService {
         'Guests are not available on your current plan — upgrade to invite guests.',
       );
     }
+    // Workspace-wide guest cap (e.g. Pro = 10 total). Distinct active guests.
+    if (limits.maxGuestsTotal !== null) {
+      const total = await this.countGuests(tenantId);
+      if (total >= limits.maxGuestsTotal) {
+        throw new EntitlementException(
+          ENTITLEMENT_CODES.guest,
+          `Your plan's total guest limit (${limits.maxGuestsTotal}) has been reached — upgrade to invite more.`,
+        );
+      }
+    }
     if (limits.maxGuestsPerProject !== null) {
       const [row] = await this.db
         .select({ count: sql<number>`count(*)::int` })
