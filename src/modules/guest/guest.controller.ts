@@ -16,6 +16,9 @@ import { GuestListItemDto } from './dto/guest.dto';
 @ApiBearerAuth()
 @Controller('guests')
 @UseGuards(RolesGuard)
+// The restrictive default every route in this controller inherits. `RolesGuard` reads
+// handler metadata first and falls back to the class, so a route added here without its own
+// `@Roles` is admin-shaped rather than open — only widen it deliberately, per route.
 @Roles('owner', 'admin', 'manager')
 export class GuestController {
   constructor(
@@ -24,6 +27,15 @@ export class GuestController {
   ) {}
 
   @Get()
+  // Widened over the class default: a `member` may **view** the workspace's guests, the same
+  // way they may view the member list (`GET /members` carries no role guard at all). Reading
+  // who has been let into the workspace is not an administrative act, and denying it made the
+  // Guests tab render a load failure to every ordinary member.
+  //
+  // `guest` is deliberately still excluded: a guest enumerating the workspace's other guests
+  // is a disclosure across the project scopes EPIC-02 exists to keep separate. Every mutating
+  // route below keeps the admin-shaped class default.
+  @Roles('owner', 'admin', 'manager', 'member')
   @ApiOperation({ summary: 'List guests', description: 'List the workspace guests, optionally scoped to one project.' })
   @ApiQuery({ name: 'projectId', required: false, description: 'Only guests with access to this project' })
   @ApiResponse({ status: 200, type: [GuestListItemDto] })
