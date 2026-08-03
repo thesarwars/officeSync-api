@@ -4,7 +4,7 @@ import { z } from 'zod';
  * Environment validation schema using Zod
  * Ensures all required environment variables are present and valid
  */
-export const envSchema = z.object({
+const baseEnvSchema = z.object({
   // App Configuration
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.string().transform(Number).pipe(z.number().min(1).max(65535)),
@@ -24,6 +24,32 @@ export const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().optional(),
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
   TOKEN_ENCRYPTION_SECRET: z.string().min(32, 'TOKEN_ENCRYPTION_SECRET must be at least 32 characters'),
+
+  // Back-office (EPIC-06)
+  // Optional, not required: EPIC-06 must be purely additive to the customer application,
+  // and a newly-required secret would fail `envSchema.parse()` at boot on every existing
+  // deployment. When it is absent the back office is unavailable (BackofficeAuthGuard
+  // returns 503) while the rest of the API runs unchanged — unconfigured, never open.
+  // Must differ from JWT_SECRET; STORY-037 adds the boot assertion for that.
+  BACKOFFICE_JWT_SECRET: z.string().min(32, 'BACKOFFICE_JWT_SECRET must be at least 32 characters').optional(),
+  // Format-validated, not a bare string. `parseExpiresToSeconds` only understands
+  // `<digits><s|m|h|d>`; anything else silently mis-parses — `1w` becomes 1 *second*, `8 hours`
+  // becomes 8 seconds, and a trailing space yields NaN, which makes jsonwebtoken throw *after*
+  // the password was verified and `last_login_at` written (a 500 on a valid login).
+  BACKOFFICE_JWT_EXPIRES_IN: z
+    .string()
+    .regex(/^\d+[smhd]$/, 'BACKOFFICE_JWT_EXPIRES_IN must look like 30s, 15m, 8h or 1d')
+    .default('8h'),
+  // Same reasoning as BACKOFFICE_JWT_SECRET above: optional so an unconfigured deployment
+  // fails closed (503) rather than failing to boot. Must differ from JWT_REFRESH_SECRET and
+  // from BACKOFFICE_JWT_SECRET; STORY-037 adds the boot assertion for that.
+  BACKOFFICE_REFRESH_SECRET: z.string().min(32, 'BACKOFFICE_REFRESH_SECRET must be at least 32 characters').optional(),
+  BACKOFFICE_REFRESH_EXPIRES_IN: z
+    .string()
+    .regex(/^\d+[smhd]$/, 'BACKOFFICE_REFRESH_EXPIRES_IN must look like 30s, 15m, 8h or 1d')
+    .default('1d'),
+  BACKOFFICE_LOGIN_MAX_ATTEMPTS: z.string().default('5').transform(Number).pipe(z.number().min(1)),
+  BACKOFFICE_LOCK_MINUTES: z.string().default('15').transform(Number).pipe(z.number().min(1)),
 
   // Logging
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
@@ -117,6 +143,52 @@ export const envSchema = z.object({
     .string()
     .default('true')
     .transform((val) => val === 'true'),
+});
+
+/**
+ * Back-office secrets must be distinct from their customer-facing counterparts (and from each
+ * other). ADR-001's first isolation layer between the customer and back-office identity systems
+ * is "different signing secrets, so a token from one surface does not even verify on the other" —
+ * the `typ` claim check in JwtStrategy/BackofficeAuthGuard is only the second layer. A collision
+ * here would silently drop that first layer, so it must fail the boot, not just log a warning.
+ *
+ * The *absence* of a back-office secret is still tolerated (BACKOFFICE_JWT_SECRET /
+ * BACKOFFICE_REFRESH_SECRET are optional — see the comments above): an unconfigured back office
+ * fails closed with 503. Only a *collision* between configured secrets is fatal.
+ */
+/**
+ * All four signing secrets, compared **pairwise** rather than only against their obvious
+ * counterparts. Checking just BO-access↔JWT_SECRET and BO-refresh↔JWT_REFRESH_SECRET leaves
+ * the cross pairs open, and those are not harmless: with
+ * `BACKOFFICE_JWT_SECRET === JWT_REFRESH_SECRET`, a customer *refresh* token passes
+ * signature verification inside `BackofficeAuthGuard`, and only the `typ` claim — ADR-001's
+ * declared *second* layer — stands between it and a staff session.
+ */
+// Back-office keys first, so a collision message always names the variable the operator
+// should actually change rather than the customer secret that was there first.
+const SIGNING_SECRET_KEYS = [
+  'BACKOFFICE_JWT_SECRET',
+  'BACKOFFICE_REFRESH_SECRET',
+  'JWT_SECRET',
+  'JWT_REFRESH_SECRET',
+] as const;
+
+export const envSchema = baseEnvSchema.superRefine((config, ctx) => {
+  for (let i = 0; i < SIGNING_SECRET_KEYS.length; i++) {
+    for (let j = i + 1; j < SIGNING_SECRET_KEYS.length; j++) {
+      const a = SIGNING_SECRET_KEYS[i];
+      const b = SIGNING_SECRET_KEYS[j];
+      const valueA = config[a];
+      const valueB = config[b];
+      if (valueA && valueB && valueA === valueB) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${a} must not equal ${b} (ADR-001 requires isolated signing secrets)`,
+          path: [a],
+        });
+      }
+    }
+  }
 });
 
 export type EnvironmentVariables = z.infer<typeof envSchema>;

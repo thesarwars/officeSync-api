@@ -192,6 +192,51 @@ describe('STORY-016 guest invite flow', () => {
       expect(await members.getRole(guestUser.id, tenant.id)).toBeNull();
     });
 
+    it('lets an ordinary member view the guest list', async () => {
+      const { tenant, owner, projectA } = await workspace();
+      const member = await createUser(ctx.db, tenant.id, { role: 'member' });
+      await ctx.db
+        .insert(workspaceMembers)
+        .values({ tenantId: tenant.id, userId: member.id, role: 'member', status: 'active', joinedAt: new Date() });
+      await inviteService.create(tenant.id, owner.id, {
+        email: 'guest@external.test',
+        role: 'guest',
+        projectIds: [projectA.id],
+      });
+
+      // `GET /guests` is widened past the controller's admin-shaped default because
+      // `GET /members` carries no role guard at all: a member who can see who is in the
+      // workspace should also see who has been let into it. Denying this rendered a load
+      // failure on the Guests tab for every ordinary member.
+      const res = await request(ctx.server)
+        .get('/guests')
+        .set('Authorization', bearer(member, tenant.id, 'member'));
+      expect(res.status).toBe(200);
+      expect(body<{ email: string }[]>(res).data).toHaveLength(1);
+      expect(body<{ email: string }[]>(res).data[0].email).toBe('guest@external.test');
+    });
+
+    it('still forbids a member from revoking a guest', async () => {
+      const { tenant, owner, projectA } = await workspace();
+      const member = await createUser(ctx.db, tenant.id, { role: 'member' });
+      await ctx.db
+        .insert(workspaceMembers)
+        .values({ tenantId: tenant.id, userId: member.id, role: 'member', status: 'active', joinedAt: new Date() });
+      await inviteService.create(tenant.id, owner.id, {
+        email: 'guest@external.test',
+        role: 'guest',
+        projectIds: [projectA.id],
+      });
+      const [guestUser] = await ctx.db.select().from(users).where(eq(users.email, 'guest@external.test'));
+
+      // Read was widened, write was not — the mutating routes keep the class default.
+      const res = await request(ctx.server)
+        .delete(`/guests/${guestUser.id}`)
+        .set('Authorization', bearer(member, tenant.id, 'member'));
+      expect(res.status).toBe(403);
+      expect(await guestAccess.listProjectIds(guestUser.id, tenant.id)).toEqual([projectA.id]);
+    });
+
     it('forbids a guest from reaching the admin guest directory', async () => {
       const { tenant, owner, projectA } = await workspace();
       await inviteService.create(tenant.id, owner.id, {

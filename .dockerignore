@@ -1,0 +1,35 @@
+# Host-installed dependencies must never enter the image — they contain
+# platform-specific native binaries (esbuild, unrs-resolver, msgpackr-extract)
+# built for the host OS, which would clobber the container's own install.
+node_modules
+
+# Build output (rebuilt inside the image)
+dist
+coverage
+
+# Secrets — supplied at runtime via env_file / environment, never baked in
+.env
+.env.local
+.env.*.local
+
+# VCS and tooling
+.git
+.gitignore
+.github
+
+# Logs
+*.log
+npm-debug.log
+.pnpm-debug.log
+
+# Editor / OS
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Local-only
+.private
+.agent-notes
+demo-client
+public/uploads

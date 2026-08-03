@@ -1,6 +1,17 @@
 import { IsOptional, IsInt, Min, Max, IsString } from 'class-validator';
+
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+
+/**
+ * Upper bound on `page`. Without one, `@IsInt()` accepts `1e21` — `Number.isInteger(1e21)` is
+ * `true` — and every caller computes `offset = (page - 1) * limit`, so the value reaches
+ * Postgres in exponent notation and raises `invalid input syntax for type bigint`. That is a
+ * 500 rather than the 400 an out-of-range page deserves, and this repo's exception filter puts
+ * the failed SQL and its bound parameters into the response body. At the `limit` ceiling of 100
+ * this still addresses 100M rows, far past any real result set.
+ */
+const MAX_PAGE = 1_000_000;
 
 /**
  * PaginationDto
@@ -10,12 +21,14 @@ export class PaginationDto {
   @ApiPropertyOptional({
     description: 'Page number (1-based)',
     minimum: 1,
+    maximum: MAX_PAGE,
     default: 1,
   })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(MAX_PAGE)
   page?: number = 1;
 
   @ApiPropertyOptional({

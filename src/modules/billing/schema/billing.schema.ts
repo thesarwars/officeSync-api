@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, integer, boolean, jsonb, pgEnum } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, integer, boolean, jsonb, pgEnum, index } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { tenants } from '../../tenant/schema/tenant.schema';
 
@@ -75,28 +75,35 @@ export const subscriptionStatusEnum = pgEnum('subscription_status', [
  * Subscriptions table
  * Stores tenant subscription information
  */
-export const subscriptions = pgTable('subscriptions', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id')
-    .notNull()
-    .unique()
-    .references(() => tenants.id, { onDelete: 'cascade' }),
-  planId: uuid('plan_id')
-    .notNull()
-    .references(() => plans.id),
-  status: subscriptionStatusEnum('status').notNull().default('trial'),
-  stripeCustomerId: text('stripe_customer_id'),
-  stripeSubscriptionId: text('stripe_subscription_id'),
-  currentPeriodStart: timestamp('current_period_start', { withTimezone: true }),
-  currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
-  trialEnd: timestamp('trial_end', { withTimezone: true }),
-  cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
-  // Enterprise / negotiated overrides. When present, wins over the plan's limits.
-  limitsOverride: jsonb('limits_override').$type<Partial<PlanLimits>>(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-  deletedAt: timestamp('deleted_at', { withTimezone: true }),
-});
+export const subscriptions = pgTable(
+  'subscriptions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .unique()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    planId: uuid('plan_id')
+      .notNull()
+      .references(() => plans.id),
+    status: subscriptionStatusEnum('status').notNull().default('trial'),
+    stripeCustomerId: text('stripe_customer_id'),
+    stripeSubscriptionId: text('stripe_subscription_id'),
+    currentPeriodStart: timestamp('current_period_start', { withTimezone: true }),
+    currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
+    trialEnd: timestamp('trial_end', { withTimezone: true }),
+    cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
+    // Enterprise / negotiated overrides. When present, wins over the plan's limits.
+    limitsOverride: jsonb('limits_override').$type<Partial<PlanLimits>>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => ({
+    // Back-office subscription list filtering (EPIC-06, STORY-028).
+    statusIdx: index('subscriptions_status_idx').on(table.status),
+  }),
+);
 
 /**
  * Subscriptions relations
@@ -121,24 +128,31 @@ export const invoiceStatusEnum = pgEnum('invoice_status', ['draft', 'open', 'pai
  * Invoices table
  * Stores billing invoice information
  */
-export const invoices = pgTable('invoices', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id')
-    .notNull()
-    .references(() => tenants.id, { onDelete: 'cascade' }),
-  stripeInvoiceId: text('stripe_invoice_id').unique(),
-  amountDue: integer('amount_due').notNull(),
-  amountPaid: integer('amount_paid').notNull().default(0),
-  currency: text('currency').notNull().default('USD'),
-  status: invoiceStatusEnum('status').notNull(),
-  billingReason: text('billing_reason'),
-  invoicePdfUrl: text('invoice_pdf_url'),
-  hostedInvoiceUrl: text('hosted_invoice_url'),
-  paidAt: timestamp('paid_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-  deletedAt: timestamp('deleted_at', { withTimezone: true }),
-});
+export const invoices = pgTable(
+  'invoices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    stripeInvoiceId: text('stripe_invoice_id').unique(),
+    amountDue: integer('amount_due').notNull(),
+    amountPaid: integer('amount_paid').notNull().default(0),
+    currency: text('currency').notNull().default('USD'),
+    status: invoiceStatusEnum('status').notNull(),
+    billingReason: text('billing_reason'),
+    invoicePdfUrl: text('invoice_pdf_url'),
+    hostedInvoiceUrl: text('hosted_invoice_url'),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => ({
+    // Back-office tenant invoice history list (EPIC-06, STORY-028).
+    tenantCreatedIdx: index('invoices_tenant_created_idx').on(table.tenantId, table.createdAt.desc()),
+  }),
+);
 
 /**
  * Invoices relations
@@ -154,21 +168,30 @@ export const invoicesRelations = relations(invoices, ({ one }) => ({
  * Billing history table
  * Stores all billing events and webhook payloads
  */
-export const billingHistory = pgTable('billing_history', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id')
-    .notNull()
-    .references(() => tenants.id, { onDelete: 'cascade' }),
-  eventType: text('event_type').notNull(),
-  payload: text('payload').$type<Record<string, any>>(),
-  // Stripe webhook event id (EPIC-04, STORY-024). Unique so a replayed/retried
-  // webhook delivery is a no-op — see WebhookService.handleEvent.
-  stripeEventId: text('stripe_event_id').unique(),
-  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-  deletedAt: timestamp('deleted_at', { withTimezone: true }),
-});
+export const billingHistory = pgTable(
+  'billing_history',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    eventType: text('event_type').notNull(),
+    payload: text('payload').$type<Record<string, any>>(),
+    // Stripe webhook event id (EPIC-04, STORY-024). Unique so a replayed/retried
+    // webhook delivery is a no-op — see WebhookService.handleEvent.
+    stripeEventId: text('stripe_event_id').unique(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => ({
+    // Back-office billing activity feed and per-tenant history (EPIC-06, STORY-028).
+    occurredAtIdx: index('billing_history_occurred_at_idx').on(table.occurredAt.desc()),
+    eventTypeIdx: index('billing_history_event_type_idx').on(table.eventType),
+    tenantOccurredIdx: index('billing_history_tenant_occurred_idx').on(table.tenantId, table.occurredAt.desc()),
+  }),
+);
 
 /**
  * Billing history relations

@@ -35,6 +35,7 @@ import { SearchModule } from './modules/search/search.module';
 import { WebSocketModule } from './modules/websocket/websocket.module';
 import { NotificationModule } from './modules/notification/notification.module';
 import { ChatModule } from './modules/chat/chat.module';
+import { BackOfficeModule } from './modules/back-office/back-office.module';
 
 @Module({
   imports: [
@@ -108,6 +109,8 @@ import { ChatModule } from './modules/chat/chat.module';
     WebSocketModule,
     NotificationModule,
     ChatModule,
+    // Back-office (EPIC-06)
+    BackOfficeModule,
   ],
   controllers: [AppController],
   providers: [

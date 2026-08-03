@@ -1,3 +1,11 @@
+allowBuilds:
+  '@nestjs/core': true
+  '@node-rs/argon2': true
+  '@scarf/scarf': false
+  esbuild: true
+  msgpackr-extract: true
+  unrs-resolver: true
+
 ignoredBuiltDependencies:
   - '@scarf/scarf'
 
