@@ -1,3 +1,9 @@
+# Pin the compose project name. Without this it defaults to the directory name
+# ("backend"), which collides with other projects whose backend dir is also
+# called "backend" — their containers then appear as orphans of this project
+# and `--remove-orphans` would delete them.
+name: officesync
+
 services:
   api:
     build: .
@@ -5,6 +11,11 @@ services:
       - "4000:4000"
     env_file:
       - .env
+    # Inside the compose network the services resolve by name; .env's
+    # localhost values are correct only when running the API on the host.
+    environment:
+      DB_HOST: db
+      REDIS_HOST: redis
     depends_on:
       - db
       - redis
@@ -19,7 +30,9 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # postgres:18+ stores data in /var/lib/postgresql/<major>/docker and
+      # requires the volume at /var/lib/postgresql, not .../data
+      - pgdata:/var/lib/postgresql
 
   redis:
     image: redis:8-alpine

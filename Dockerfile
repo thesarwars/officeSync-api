@@ -7,8 +7,10 @@ WORKDIR /app
 # Install pnpm globally
 RUN corepack enable && corepack prepare pnpm@latest --activate
 
-# Copy package files first for caching
-COPY package.json pnpm-lock.yaml ./
+# Copy package files first for caching.
+# pnpm-workspace.yaml carries the allowBuilds decisions and .npmrc the engine/telemetry
+# settings — without them `pnpm install` fails with ERR_PNPM_IGNORED_BUILDS.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 
 # Install dependencies
 RUN pnpm install --frozen-lockfile
