@@ -17,10 +17,18 @@ export interface BackfillResult {
  * users keep landing in the same workspace after the multi-workspace change.
  *
  * Idempotent by construction:
- *  - the insert is ON CONFLICT (tenant_id, user_id) DO NOTHING, so re-running
- *    adds nothing and never touches an existing (possibly edited) membership;
+ *  - the insert is ON CONFLICT DO NOTHING, so re-running adds nothing and never
+ *    touches an existing (possibly edited) membership. The target is left bare
+ *    so the partial one-owner-per-user index also absorbs rather than throws;
  *  - the update only rewrites rows whose value would actually change.
- * Users with a NULL tenant_id (onboarding incomplete) are skipped by design.
+ * Users with a NULL tenant_id (onboarding incomplete) or a soft-deleted user row
+ * are skipped by design.
+ *
+ * Since 2026-08-12 this also ships as migration `drizzle/0028_backfill_workspace_members.sql`,
+ * because running the migration chain alone used to leave every pre-existing user
+ * without a membership — and therefore locked out by `TenantGuard` on every request
+ * after a successful sign-in. Keep the two in sync; this copy remains for re-running
+ * the backfill on demand and as the integration test's entry point.
  *
  * Exported so the integration test and the CLI runner share one code path.
  */
@@ -34,13 +42,15 @@ export async function backfillWorkspaceMembers(db: Database): Promise<BackfillRe
            u.created_at
     FROM users u
     WHERE u.tenant_id IS NOT NULL
-    ON CONFLICT (tenant_id, user_id) DO NOTHING
+      AND u.deleted_at IS NULL
+    ON CONFLICT DO NOTHING
   `);
 
   const updated = await db.execute(sql`
     UPDATE users
     SET last_active_workspace_id = tenant_id
     WHERE tenant_id IS NOT NULL
+      AND deleted_at IS NULL
       AND last_active_workspace_id IS DISTINCT FROM tenant_id
   `);
 

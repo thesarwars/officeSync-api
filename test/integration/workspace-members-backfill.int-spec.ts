@@ -76,6 +76,45 @@ describe('STORY-007 workspace_members backfill', () => {
     expect(row.lastActiveWorkspaceId).toBeNull();
   });
 
+  it('skips soft-deleted users', async () => {
+    const tenant = await createTenant(ctx.db);
+    const live = await createUser(ctx.db, tenant.id, { role: 'member' });
+    const removed = await createUser(ctx.db, tenant.id, { role: 'admin', deletedAt: new Date() });
+
+    // Making a deleted user an *active* member would resurrect them in every
+    // membership listing and seat count.
+    const result = await backfillWorkspaceMembers(ctx.db);
+    expect(result.membershipsInserted).toBe(1);
+
+    const rows = await ctx.db.select().from(workspaceMembers);
+    expect(rows.map((r) => r.userId)).toEqual([live.id]);
+
+    const [deletedRow] = await ctx.db.select().from(users).where(eq(users.id, removed.id));
+    expect(deletedRow.lastActiveWorkspaceId).toBeNull();
+  });
+
+  it('does not abort when a user already owns a different workspace', async () => {
+    // users.tenant_id still points at the workspace they used to own, so the insert
+    // collides with the partial `workspace_members_one_owner_per_user` index rather
+    // than with (tenant_id, user_id). A bare ON CONFLICT absorbs both; a targeted one
+    // would raise and abort the migration mid-deploy.
+    const oldTenant = await createTenant(ctx.db);
+    const newTenant = await createTenant(ctx.db);
+    const user = await createUser(ctx.db, oldTenant.id, { role: 'owner' });
+    await ctx.db
+      .insert(workspaceMembers)
+      .values({ tenantId: newTenant.id, userId: user.id, role: 'owner', status: 'active' });
+
+    await expect(backfillWorkspaceMembers(ctx.db)).resolves.toEqual({
+      membershipsInserted: 0,
+      usersUpdated: 1,
+    });
+
+    const rows = await ctx.db.select().from(workspaceMembers).where(eq(workspaceMembers.userId, user.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].tenantId).toBe(newTenant.id);
+  });
+
   it('is idempotent: a second run inserts/updates nothing and preserves later edits', async () => {
     const tenant = await createTenant(ctx.db);
     const user = await createUser(ctx.db, tenant.id, { role: 'member' });
