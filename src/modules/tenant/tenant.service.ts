@@ -94,9 +94,14 @@ export class TenantService {
   /**
    * Mark tenant as onboarded
    */
+  // Defaults to ACTIVE, not TRIAL. Finishing onboarding used to put a tenant on a
+  // 30-day trial; the trial plan is gone and a new workspace now starts on Free,
+  // which is a live subscription rather than a countdown — so the tenant status that
+  // matches it is `active`. `TenantStatus.TRIAL` survives in the enum only for the
+  // historical rows migration 0030 did not invent a new status for.
   async markAsOnboarded(
     tenantId: string,
-    status: TenantStatus = TenantStatus.TRIAL,
+    status: TenantStatus = TenantStatus.ACTIVE,
     tx?: DbTransaction,
   ): Promise<void> {
     this.logger.log(`Marking tenant as onboarded: ${tenantId}`);
@@ -160,28 +165,15 @@ export class TenantService {
   }
 
   /**
-   * Check if tenant is in trial period
-   */
-  async isInTrial(tenantId: string): Promise<boolean> {
-    const tenant = await this.get(tenantId);
-
-    if (tenant.status !== TenantStatus.TRIAL) {
-      return false;
-    }
-
-    if (!tenant.trialEndsAt) {
-      return true; // Trial with no end date
-    }
-
-    return new Date() < tenant.trialEndsAt;
-  }
-
-  /**
-   * Check if tenant has active subscription
+   * Whether the tenant is in a state that may use the product.
+   *
+   * Used to be `status === ACTIVE || isInTrial(...)`. With the trial plan removed,
+   * onboarding lands a tenant on ACTIVE directly and migration 0030 moved every
+   * historical `trial` tenant there too, so the trial arm has nothing left to match.
    */
   async hasActiveSubscription(tenantId: string): Promise<boolean> {
     const tenant = await this.get(tenantId);
-    return tenant.status === TenantStatus.ACTIVE || (await this.isInTrial(tenantId));
+    return tenant.status === TenantStatus.ACTIVE;
   }
 
   /**
@@ -198,8 +190,8 @@ export class TenantService {
         companyType: data.companyType,
         teamSize: data.teamSize,
         status: TenantStatus.ONBOARDING,
-        trialStartedAt: new Date(),
-        trialEndsAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30 days
+        // No trial window: `trial_started_at` / `trial_ends_at` are left null. They
+        // remain on the table for the historical rows migration 0030 preserved.
         onboarded: false,
       })
       .returning();

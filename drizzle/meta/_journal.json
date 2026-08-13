@@ -211,6 +211,20 @@
       "when": 1786513301064,
       "tag": "0029_seed_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1786603588571,
+      "tag": "0030_remove_trial_plan",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1786604691042,
+      "tag": "0031_subscription_status_default",
+      "breakpoints": true
     }
   ]
 }

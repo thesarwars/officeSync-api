@@ -30,8 +30,9 @@ export interface UsageSnapshot {
  * The single authority for a workspace's effective limits and the one place that
  * enforces them. Resolution: `subscription.limits_override` merged over the
  * plan's `limits`, else the plan's `limits`, else Free. A workspace with no
- * subscription — or one on a plan without a `limits` jsonb (the legacy 'trial'
- * plan) — resolves to Free, and a missing `free` plan row falls back to the
+ * subscription — or one on a plan without a `limits` jsonb (a tier drafted in the
+ * back office before it was configured) — resolves to Free, and a missing `free`
+ * plan row falls back to the
  * {@link FREE_LIMITS} constant, so enforcement never crashes and is never more
  * permissive than Free by accident.
  */

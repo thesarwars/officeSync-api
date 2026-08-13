@@ -16,16 +16,27 @@ describe('backoffice-permissions.constants', () => {
     expect(permissionsForRole('read_only')).toEqual(THREE_READS);
   });
 
-  it.each<BackofficeRole>(['support', 'finance', 'engineer'])(
-    'grants %s the three reads plus events.payload.read, no staff.manage',
+  it.each<BackofficeRole>(['support', 'engineer'])(
+    'grants %s the three reads plus events.payload.read, and no write permission',
     (role) => {
       expect(permissionsForRole(role)).toEqual(THREE_READS_PLUS_PAYLOAD);
     },
   );
 
+  it('grants finance the reads plus plans.manage, but not staff.manage', () => {
+    expect(permissionsForRole('finance')).toEqual([...THREE_READS_PLUS_PAYLOAD, 'plans.manage']);
+  });
+
   it('grants super_admin every permission, including staff.manage', () => {
     expect(permissionsForRole('super_admin')).toEqual(BACKOFFICE_PERMISSIONS);
   });
+
+  it.each<BackofficeRole>(['read_only', 'support', 'engineer'])(
+    'denies %s plans.manage — reading billing must not imply repricing it',
+    (role) => {
+      expect(hasPermission(role, 'plans.manage')).toBe(false);
+    },
+  );
 
   it('returns an empty list for an unrecognized role (deny by default)', () => {
     const unknownRole = 'auditor' as BackofficeRole;

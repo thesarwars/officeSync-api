@@ -5,7 +5,8 @@ import { eq } from 'drizzle-orm';
 
 import { WorkspaceMemberService } from '../../src/modules/workspace/workspace-member.service';
 import { EntitlementsService } from '../../src/modules/billing/entitlements.service';
-import { tenants, users, workspaceMembers, type WorkspaceMember } from '../../src/schema';
+import { FREE_LIMITS } from '../../src/modules/billing/plan-limits.constants';
+import { subscriptions, tenants, users, workspaceMembers, type WorkspaceMember } from '../../src/schema';
 import type { WorkspaceListItemDto } from '../../src/modules/workspace/dto/workspace.dto';
 import { createTenant, createUser } from './setup/factories';
 import {
@@ -81,11 +82,15 @@ describe('STORY-010 create + list workspaces', () => {
       const [row] = await ctx.db.select().from(users).where(eq(users.id, user.id));
       expect(row.lastActiveWorkspaceId).toBe(created.id);
 
-      // The created workspace is provisioned with a trial subscription (EPIC-03
-      // consistency), so it resolves to real trial limits, not a bare Free.
+      // The workspace gets a real `subscriptions` row (EPIC-03 consistency), on the Free
+      // plan. This used to be a trial subscription with Pro-equivalent limits; the trial
+      // plan was removed, so both this path and onboarding now land on Free.
+      const [subscription] = await ctx.db.select().from(subscriptions).where(eq(subscriptions.tenantId, created.id));
+      expect(subscription.status).toBe('active');
+      expect(subscription.trialEnd).toBeNull();
+
       const limits = await ctx.app.get(EntitlementsService).getLimits(created.id);
-      expect(limits.guestsEnabled).toBe(true);
-      expect(limits.maxProjects).toBe(10);
+      expect(limits).toEqual(FREE_LIMITS);
 
       // Appears in GET /workspaces alongside the existing membership.
       const list = await request(ctx.server)

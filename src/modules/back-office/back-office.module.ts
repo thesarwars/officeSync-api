@@ -14,6 +14,8 @@ import { BillingEventsService } from './billing/billing-events.service';
 import { OrganizationBillingService } from './billing/organization-billing.service';
 import { SubscriptionActivityService } from './billing/subscription-activity.service';
 import { SubscriptionOverviewService } from './billing/subscription-overview.service';
+import { BackOfficePlansController } from './plans/back-office-plans.controller';
+import { BackOfficePlansService } from './plans/back-office-plans.service';
 
 /**
  * Back-office module (EPIC-06, STORY-028): staff identity, guards, permission map, and
@@ -43,12 +45,18 @@ import { SubscriptionOverviewService } from './billing/subscription-overview.ser
  * login failures, lockout, audit), `BackOfficeTokenService` (issues/verifies the
  * BACKOFFICE_JWT_SECRET/BACKOFFICE_REFRESH_SECRET token pair), and
  * `BackOfficeLoginThrottleService` (the Redis-backed per-IP brute-force throttle).
+ *
+ * `BackOfficePlansController` is the first **write** surface here. It edits `plans`, which
+ * `BillingModule` also reads, but it needs no import for the same reason the services above
+ * need none: it goes through the Drizzle client from `DatabaseModule` directly. The write
+ * itself is gated on `plans.manage`, held only by `finance` and `super_admin`.
  */
 @Module({
   imports: [DatabaseModule, JwtModule.register({})],
-  controllers: [BackOfficeAuthController, BackOfficeBillingController],
+  controllers: [BackOfficeAuthController, BackOfficeBillingController, BackOfficePlansController],
   providers: [
     BackOfficeAuditService,
+    BackOfficePlansService,
     BackofficeAuthGuard,
     BackofficePermissionsGuard,
     BackOfficeAuthService,

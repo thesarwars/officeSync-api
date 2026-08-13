@@ -58,7 +58,7 @@ describe('multi-table write rollback', () => {
       const tenant = await createTenant(ctx.db, { onboarded: false, status: 'onboarding' });
 
       jest
-        .spyOn(ctx.app.get(BillingService), 'createTrialSubscription')
+        .spyOn(ctx.app.get(BillingService), 'createDefaultSubscription')
         .mockRejectedValueOnce(new Error('forced failure in step 2'));
 
       await expect(ctx.app.get(OnboardingService).startTrial(tenant.id)).rejects.toThrow('forced failure in step 2');

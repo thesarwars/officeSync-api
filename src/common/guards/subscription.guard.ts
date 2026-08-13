@@ -73,7 +73,13 @@ export class SubscriptionGuard implements CanActivate {
       throw new ForbiddenException('Tenant not found');
     }
 
-    // Check subscription status
+    // Check subscription status.
+    //
+    // `trial` is kept in the allow-list even though nothing produces it any more: the
+    // trial plan is gone, onboarding lands a tenant on `active`, and migration 0030
+    // moved the historical rows. Dropping it here would only change behaviour for a
+    // tenant that somehow still holds the status — and locking that tenant out of the
+    // product is the wrong way to find out.
     const validStatuses = ['trial', 'active'];
 
     if (!validStatuses.includes(tenant.status)) {

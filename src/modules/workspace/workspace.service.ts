@@ -59,10 +59,11 @@ export class WorkspaceService {
         );
         const membership = await this.workspaceMemberService.addMember(tenant.id, userId, 'owner', userId, tx);
         await this.userService.setLastActiveWorkspace(userId, tenant.id, tx);
-        // Provision a trial subscription like onboarding does, so a workspace
-        // created via this path resolves to real trial limits rather than being
-        // treated as a bare Free workspace (EPIC-01 × EPIC-03 consistency).
-        await this.billingService.createTrialSubscription(tenant.id, tx);
+        // Provision the starting subscription like onboarding does, so a workspace
+        // created via this path has a real `subscriptions` row rather than resolving
+        // to Free implicitly through the entitlements fallback (EPIC-01 × EPIC-03
+        // consistency). Since the trial plan was removed both paths land on Free.
+        await this.billingService.createDefaultSubscription(tenant.id, tx);
 
         return { id: tenant.id, name: tenant.name, icon: null, role: membership.role, status: membership.status };
       });

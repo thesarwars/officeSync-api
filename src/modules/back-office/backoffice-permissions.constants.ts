@@ -3,15 +3,21 @@ import { BackofficeRole } from './schema/backoffice-user.schema';
 /**
  * Back-office permission vocabulary (EPIC-06, STORY-028).
  *
- * EPIC-06 is read-only, so the roles differ only in payload visibility; `staff.manage`
- * is reserved for `super_admin` and unused until a future epic needs it. All five are
- * defined now so later epics get the vocabulary without a migration.
+ * EPIC-06 was read-only, so the roles differed only in payload visibility. Plan
+ * management is the first write surface in the back office, and it gets its own
+ * permission rather than widening `billing.read`: reading what every customer is
+ * paying and changing what every customer is offered are different powers, and the
+ * roles that need the first are not the roles that should hold the second.
+ *
+ * `staff.manage` is still reserved for `super_admin` and unused until a future epic
+ * needs it.
  */
 export const BACKOFFICE_PERMISSIONS = [
   'billing.read',
   'organizations.read',
   'events.read',
   'events.payload.read',
+  'plans.manage',
   'staff.manage',
 ] as const;
 
@@ -26,13 +32,23 @@ export const BACKOFFICE_ROLE_PERMISSIONS: Readonly<Record<BackofficeRole, readon
   Object.freeze({
     read_only: Object.freeze(['billing.read', 'organizations.read', 'events.read'] as const),
     support: Object.freeze(['billing.read', 'organizations.read', 'events.read', 'events.payload.read'] as const),
-    finance: Object.freeze(['billing.read', 'organizations.read', 'events.read', 'events.payload.read'] as const),
+    // `finance` and `super_admin` alone hold `plans.manage`. Pricing and packaging are a
+    // commercial decision, so `support` and `engineer` — who need the same *reads* to do
+    // their jobs — are deliberately not given the ability to change what is on sale.
+    finance: Object.freeze([
+      'billing.read',
+      'organizations.read',
+      'events.read',
+      'events.payload.read',
+      'plans.manage',
+    ] as const),
     engineer: Object.freeze(['billing.read', 'organizations.read', 'events.read', 'events.payload.read'] as const),
     super_admin: Object.freeze([
       'billing.read',
       'organizations.read',
       'events.read',
       'events.payload.read',
+      'plans.manage',
       'staff.manage',
     ] as const),
   });
