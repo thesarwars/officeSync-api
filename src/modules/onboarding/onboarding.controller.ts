@@ -11,7 +11,7 @@ import {
   CreateTeamDto,
   SendInvitesDto,
   OnboardingStatusDto,
-  TrialResponseDto,
+  FinishOnboardingResponseDto,
 } from './dto/onboarding.dto';
 
 /**
@@ -165,18 +165,24 @@ export class OnboardingController {
   }
 
   /**
-   * Step 4: Start free trial (REQUIRED - marks onboarding complete)
+   * Step 4: Finish onboarding (REQUIRED — provisions the workspace on Free)
+   *
+   * The path stays `start-trial`: the client's `/onboarding/start-trial` page, the
+   * proxy's onboarding gate, and `getOnboardingRedirectPath` are all keyed on it.
+   * The 30-day trial it used to start no longer exists.
    */
   @Post('start-trial')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Start free trial',
-    description: 'Final step - starts 30-day trial and marks onboarding as complete. Required step.',
+    summary: 'Finish onboarding',
+    description:
+      'Final step — provisions the workspace on the Free plan and marks onboarding as complete. Required step. ' +
+      'Path retained for client compatibility; no trial is started.',
   })
   @ApiResponse({
     status: 200,
-    description: 'Trial started successfully',
-    type: TrialResponseDto,
+    description: 'Onboarding completed and the workspace provisioned on Free',
+    type: FinishOnboardingResponseDto,
   })
   @ApiResponse({
     status: 400,
@@ -186,10 +192,10 @@ export class OnboardingController {
     status: 401,
     description: 'Unauthorized',
   })
-  async startTrial(@CurrentUser() user: UserPayload): Promise<TrialResponseDto> {
+  async startTrial(@CurrentUser() user: UserPayload): Promise<FinishOnboardingResponseDto> {
     const tenantId = await this.resolveTenantId(user);
     if (!tenantId) {
-      throw new BadRequestException('You must complete step 1 (Setup Organization) before starting trial');
+      throw new BadRequestException('You must complete step 1 (Setup Organization) before finishing onboarding');
     }
     return this.service.startTrial(tenantId);
   }

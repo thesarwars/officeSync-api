@@ -30,9 +30,9 @@ export class StripeService {
 
   /**
    * The tenant's Stripe Customer id, creating both the Customer and the
-   * `subscriptions` row (via the trial subscription path) if neither exists
-   * yet. Persists the id back onto `subscriptions.stripeCustomerId` so future
-   * calls are a straight read.
+   * `subscriptions` row (on the Free plan) if neither exists yet. Persists the
+   * id back onto `subscriptions.stripeCustomerId` so future calls are a
+   * straight read.
    */
   async getOrCreateCustomer(tenantId: string, tx?: DbTransaction): Promise<string> {
     const executor: DbExecutor = tx ?? this.db;
@@ -42,9 +42,9 @@ export class StripeService {
     });
 
     if (!subscription) {
-      // No subscription row yet (shouldn't normally happen — onboarding creates
-      // a trial subscription — but keep this call safe standalone/in tests).
-      subscription = await this.billingService.createTrialSubscription(tenantId, tx);
+      // No subscription row yet (shouldn't normally happen — onboarding provisions
+      // one — but keep this call safe standalone/in tests).
+      subscription = await this.billingService.createDefaultSubscription(tenantId, tx);
     }
 
     if (subscription.stripeCustomerId) {

@@ -166,21 +166,28 @@ export class SetupTenantResponseDto {
 }
 
 /**
- * Trial Response DTO
+ * Response for the final onboarding step.
+ *
+ * Was `TrialResponseDto`, and carried a `trialEndsAt`. The trial plan has been
+ * removed: the final step now provisions the Free plan, which has no end date, so
+ * there is nothing for that field to hold. The route keeps its `/start-trial` path
+ * for the client's sake — only the payload changed, and no client ever read the
+ * dropped field.
  */
-export class TrialResponseDto {
+export class FinishOnboardingResponseDto {
   @ApiProperty({
-    description: 'Whether trial was started successfully',
+    description: 'Whether onboarding was completed successfully',
     example: true,
   })
   @IsBoolean()
   success: boolean;
 
   @ApiProperty({
-    description: 'Trial end date',
-    example: '2025-11-03T10:00:00Z',
+    description: 'The plan code the workspace was provisioned on',
+    example: 'free',
   })
-  trialEndsAt: Date;
+  @IsString()
+  planCode: string;
 
   @ApiProperty({
     description: 'Subscription ID',

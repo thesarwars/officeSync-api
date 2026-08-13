@@ -230,7 +230,12 @@ export class WebhookService {
     }
 
     const planId = patch.planId ?? (await this.fallbackPlanId(tx));
-    await tx.insert(subscriptions).values({ status: 'trial', ...patch, tenantId, planId });
+    // `active`, not `trial`. This default only applies when the patch carries no
+    // status of its own, and the plan it lands on is `fallbackPlanId`'s Free row —
+    // creating that as a trial would resurrect the state migration 0030 cleared.
+    // A Stripe-side trial still arrives as an explicit `status` in the patch (see
+    // mapSubscriptionStatus) and overrides this.
+    await tx.insert(subscriptions).values({ status: 'active', ...patch, tenantId, planId });
   }
 
   private async fallbackPlanId(tx: DbTransaction): Promise<string> {
@@ -252,6 +257,9 @@ export class WebhookService {
 
   private mapSubscriptionStatus(status: Stripe.Subscription.Status): SubscriptionStatus {
     switch (status) {
+      // Stripe's own trial, not ours. Removing the `trial` plan ended the 30-day
+      // onboarding trial the product used to run itself; a trial configured on a
+      // Stripe price is a different thing and still has to map somewhere truthful.
       case 'trialing':
         return 'trial';
       case 'active':

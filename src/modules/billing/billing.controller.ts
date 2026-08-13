@@ -102,9 +102,11 @@ export class BillingController {
       })
       .from(plans)
       // Only offer plans that are active, not deleted, AND carry a limits set —
-      // an active plan with a null `limits` jsonb (e.g. the legacy internal
-      // 'trial' plan) can neither drive a card nor enforce entitlements, so it
-      // must never appear in the upgrade catalog.
+      // an active plan with a null `limits` jsonb can neither drive a card nor
+      // enforce entitlements, so it must never appear in the upgrade catalog.
+      // The back office can create such a plan (limits are optional there so a
+      // tier can be drafted before it is priced), which is exactly what this
+      // filter is for.
       .where(and(eq(plans.active, true), isNull(plans.deletedAt), isNotNull(plans.limits)))
       // Explicit tier order (free → pro → business → enterprise). Ordering by
       // price alone ties Free and Enterprise (both $0) and lets Enterprise sort

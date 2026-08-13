@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 
 import { EntitlementsService } from '../../src/modules/billing/entitlements.service';
 import { BillingService } from '../../src/modules/billing/billing.service';
-import { FREE_LIMITS, TRIAL_LIMITS } from '../../src/modules/billing/plan-limits.constants';
+import { FREE_LIMITS } from '../../src/modules/billing/plan-limits.constants';
 import { files, plans, projects, subscriptions, tasks, workspaceMembers } from '../../src/schema';
 import { createProject, createTenant, createUser, subscribeTenant } from './setup/factories';
 import { createTestApp, truncateAll, type TestContext } from './setup/test-app';
@@ -37,13 +37,15 @@ describe('STORY-019 entitlements', () => {
       expect(await entitlements.getLimits(tenant.id)).toMatchObject({ maxProjects: 1, guestsEnabled: false });
     });
 
-    it('treats a plan with null limits (legacy trial) as Free', async () => {
+    it('treats a plan with null limits as Free', async () => {
       const tenant = await createTenant(ctx.db);
-      const [trial] = await ctx.db
+      // A tier drafted in the back office before its limits were filled in. It must
+      // not become an implicit unlimited plan.
+      const [unconfigured] = await ctx.db
         .insert(plans)
-        .values({ name: 'Trial', code: `trial-${tenant.id.slice(0, 8)}`, priceAmount: 0, interval: 'month' })
+        .values({ name: 'Draft', code: `draft-${tenant.id.slice(0, 8)}`, priceAmount: 0, interval: 'month' })
         .returning();
-      await ctx.db.insert(subscriptions).values({ tenantId: tenant.id, planId: trial.id, status: 'trial' });
+      await ctx.db.insert(subscriptions).values({ tenantId: tenant.id, planId: unconfigured.id, status: 'active' });
 
       expect(await entitlements.getLimits(tenant.id)).toEqual(FREE_LIMITS);
     });
@@ -54,15 +56,30 @@ describe('STORY-019 entitlements', () => {
       expect(await entitlements.getLimits(tenant.id)).toMatchObject({ maxProjects: 10, guestsEnabled: true });
     });
 
-    it('a newly-onboarded trial workspace gets generous limits, not Free', async () => {
+    it('a newly-onboarded workspace lands on Free, active, with no trial window', async () => {
       const tenant = await createTenant(ctx.db);
-      // Mirrors onboarding.startTrial → a real trial with Pro-equivalent limits.
-      await ctx.app.get(BillingService).createTrialSubscription(tenant.id);
+      // Mirrors onboarding.startTrial. The trial plan is gone: what a new workspace
+      // gets is the real, public Free plan — not a hidden tier with Pro limits.
+      const subscription = await ctx.app.get(BillingService).createDefaultSubscription(tenant.id);
 
-      const limits = await entitlements.getLimits(tenant.id);
-      expect(limits).toEqual(TRIAL_LIMITS);
-      expect(limits.guestsEnabled).toBe(true); // NOT Free (which is false)
-      expect(limits.maxProjects).toBe(10);
+      expect(subscription.status).toBe('active');
+      expect(subscription.trialEnd).toBeNull();
+
+      const [plan] = await ctx.db.select().from(plans).where(eq(plans.id, subscription.planId));
+      expect(plan.code).toBe('free');
+
+      expect(await entitlements.getLimits(tenant.id)).toEqual(FREE_LIMITS);
+    });
+
+    it('never downgrades an existing paid subscription', async () => {
+      const tenant = await createTenant(ctx.db);
+      await subscribeTenant(ctx.db, tenant.id, 'pro');
+
+      // `subscriptions.tenant_id` is unique, so a second provisioning call conflicts.
+      // It must return the row as it stands rather than resetting the workspace to Free.
+      await ctx.app.get(BillingService).createDefaultSubscription(tenant.id);
+
+      expect(await entitlements.getLimits(tenant.id)).toMatchObject({ maxProjects: 10, guestsEnabled: true });
     });
 
     it('merges limits_override field-by-field over the plan', async () => {

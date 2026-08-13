@@ -4,7 +4,7 @@ import Redis from 'ioredis';
 import { DRIZZLE_CLIENT } from '../../core/db';
 import type { Database } from '../../core/db';
 import { REDIS_CONNECTION } from '../../core/queue/queue.module';
-import { users, tenants, teams, invites } from '../../schema';
+import { users, tenants, teams, invites, plans } from '../../schema';
 import { TenantService } from '../tenant/tenant.service';
 import { UserService } from '../user/user.service';
 import { TeamService } from '../team/team.service';
@@ -17,7 +17,7 @@ import {
   CreateTeamDto,
   SendInvitesDto,
   OnboardingStatusDto,
-  TrialResponseDto,
+  FinishOnboardingResponseDto,
 } from './dto/onboarding.dto';
 import type { UserPayload } from '../auth/dto/auth.dto';
 import type { Tenant } from '../tenant/schema/tenant.schema';
@@ -152,10 +152,15 @@ export class OnboardingService {
   }
 
   /**
-   * Step 4: Start trial - FINAL STEP (marks onboarding complete)
+   * Step 4: FINAL STEP — marks onboarding complete and provisions the workspace.
+   *
+   * Still called `startTrial`, and still reached at `POST /onboarding/start-trial`,
+   * because the client routes and the proxy's onboarding gate are keyed on that
+   * path. What it does has changed: there is no trial plan any more, so the
+   * workspace is provisioned on **Free** and the tenant goes straight to `active`.
    */
-  async startTrial(tenantId: string): Promise<TrialResponseDto> {
-    this.logger.log(`Starting trial for tenant: ${tenantId}`);
+  async startTrial(tenantId: string): Promise<FinishOnboardingResponseDto> {
+    this.logger.log(`Completing onboarding for tenant: ${tenantId}`);
 
     // Validate tenant not already onboarded
     await this.validateNotOnboarded(tenantId);
@@ -164,20 +169,26 @@ export class OnboardingService {
     // each delegate, or they run on their own pooled connections and nothing
     // actually rolls back.
     return this.db.transaction(async (tx) => {
-      // 1. Mark tenant as onboarded
+      // 1. Mark tenant as onboarded (status: active)
       await this.tenantService.markAsOnboarded(tenantId, undefined, tx);
 
-      // 2. Create trial subscription
-      const subscription = await this.billingService.createTrialSubscription(tenantId, tx);
+      // 2. Provision the Free subscription
+      const subscription = await this.billingService.createDefaultSubscription(tenantId, tx);
 
       // 3. Create default tenant preferences
       await this.tenantService.createDefaultPreferences(tenantId, tx);
+
+      // Read the code back off the provisioned plan rather than assuming 'free':
+      // createDefaultSubscription returns any pre-existing subscription untouched, so
+      // reporting a hardcoded 'free' could tell a workspace it was downgraded when it
+      // was not.
+      const [plan] = await tx.select({ code: plans.code }).from(plans).where(eq(plans.id, subscription.planId));
 
       this.logger.log(`Onboarding completed for tenant: ${tenantId}`);
 
       return {
         success: true,
-        trialEndsAt: subscription.trialEnd!,
+        planCode: plan?.code ?? 'free',
         subscriptionId: subscription.id,
       };
     });

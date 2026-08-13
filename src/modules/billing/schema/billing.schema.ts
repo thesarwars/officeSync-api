@@ -64,6 +64,8 @@ export const plansRelations = relations(plans, ({ many }) => ({
  * Subscription status enum
  */
 export const subscriptionStatusEnum = pgEnum('subscription_status', [
+  // Retained for historical rows and for Stripe-side trials (`trialing`). The
+  // product's own 30-day trial, and the `trial` plan behind it, were removed.
   'trial',
   'active',
   'past_due',
@@ -86,7 +88,10 @@ export const subscriptions = pgTable(
     planId: uuid('plan_id')
       .notNull()
       .references(() => plans.id),
-    status: subscriptionStatusEnum('status').notNull().default('trial'),
+    // Defaults to `active`, not `trial`: the trial plan is gone and a workspace with
+    // no explicit status is on Free, which is a live subscription. `trial` stays in
+    // the enum for historical rows and for a trial configured on the Stripe side.
+    status: subscriptionStatusEnum('status').notNull().default('active'),
     stripeCustomerId: text('stripe_customer_id'),
     stripeSubscriptionId: text('stripe_subscription_id'),
     currentPeriodStart: timestamp('current_period_start', { withTimezone: true }),
