@@ -81,7 +81,7 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const FAILURE_EVENT_TYPES = [
   'invoice.payment_failed',
   'customer.subscription.deleted',
-  'invoice.uncollectible',
+  'invoice.marked_uncollectible',
   'charge.failed',
   'charge.expired',
 ] as const;
@@ -137,7 +137,7 @@ export function deriveBillingEventSeverity(eventType: string, payload: unknown):
     return 'error';
   }
 
-  if (eventType === 'customer.subscription.deleted' || eventType === 'invoice.uncollectible') {
+  if (eventType === 'customer.subscription.deleted' || eventType === 'invoice.marked_uncollectible') {
     return 'warning';
   }
 
@@ -193,7 +193,7 @@ export interface BillingEventDescription {
  * // file and reused by the mapper, so the two surfaces cannot report different money or
  * // narrow the same payload differently. Merging the descriptions themselves stays open.
  * The `switch` mirrors `WebhookService.handleEvent`'s case list (`billing/webhook.service.ts`)
- * plus two additions (`invoice.uncollectible`, the `charge.failed` family) that webhook
+ * plus two additions (`invoice.marked_uncollectible`, the `charge.failed` family) that webhook
  * processing doesn't special-case but this monitor's severity rule does.
  */
 export function describeBillingEvent(eventType: string, payload: unknown): BillingEventDescription {
@@ -222,7 +222,7 @@ export function describeBillingEvent(eventType: string, payload: unknown): Billi
       return { summary: 'Invoice paid', amountCents, currency };
     case 'invoice.payment_failed':
       return { summary: 'Invoice payment failed', amountCents, currency };
-    case 'invoice.uncollectible':
+    case 'invoice.marked_uncollectible':
       return { summary: 'Invoice marked uncollectible', amountCents, currency };
     case 'payment_method.attached':
       return { summary: 'Payment method attached', amountCents, currency };

@@ -1350,7 +1350,7 @@ describe('the switch mirrors WebhookService.handleEvent', () => {
     for (const eventType of [
       'charge.refunded',
       'customer.updated',
-      'invoice.uncollectible',
+      'invoice.marked_uncollectible',
       'radar.early_fraud_warning.created',
     ]) {
       const payload = storedEvent(eventType, { id: 'obj_1SQe0', object: 'thing' });
