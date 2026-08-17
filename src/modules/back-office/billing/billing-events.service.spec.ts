@@ -55,8 +55,8 @@ describe('deriveBillingEventSeverity', () => {
     expect(deriveBillingEventSeverity('charge.expired', undefined)).toBe('error');
   });
 
-  it('treats invoice.uncollectible as warning, even though WebhookService has no case for it', () => {
-    expect(deriveBillingEventSeverity('invoice.uncollectible', undefined)).toBe('warning');
+  it('treats invoice.marked_uncollectible as warning, even though WebhookService has no case for it', () => {
+    expect(deriveBillingEventSeverity('invoice.marked_uncollectible', undefined)).toBe('warning');
   });
 });
 
