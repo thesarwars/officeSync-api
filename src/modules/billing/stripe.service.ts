@@ -73,6 +73,7 @@ export class StripeService {
       client_reference_id: args.tenantId,
       metadata: { tenantId: args.tenantId },
       subscription_data: { metadata: { tenantId: args.tenantId } },
+      allow_promotion_codes: true,
       success_url: `${clientUrl}/settings/billing?checkout=success`,
       cancel_url: `${clientUrl}/settings/billing?checkout=cancel`,
     });
