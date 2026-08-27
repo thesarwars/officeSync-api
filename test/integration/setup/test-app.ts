@@ -104,6 +104,8 @@ export interface ApiError {
   message: string;
   error: string;
   statusCode: number;
+  /** Machine-readable code HttpExceptionFilter copies through (LIMIT_PROJECTS, SUBSCRIPTION_EXISTS, …). */
+  code?: string;
 }
 
 /** Typed view of a failed response body. */
