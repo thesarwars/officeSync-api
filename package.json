@@ -27,6 +27,7 @@
     "db:backfill:workspace-members": "ts-node -r tsconfig-paths/register scripts/backfill-workspace-members.ts",
     "db:seed:plans": "ts-node -r tsconfig-paths/register scripts/seed-plans.ts",
     "db:setup:stripe": "ts-node -r tsconfig-paths/register scripts/setup-stripe-products.ts",
+    "db:stripe:reset": "ts-node -r tsconfig-paths/register scripts/reset-stripe-links.ts",
     "backoffice:create": "ts-node -r tsconfig-paths/register scripts/backoffice-user.ts create",
     "backoffice:set-password": "ts-node -r tsconfig-paths/register scripts/backoffice-user.ts set-password",
     "backoffice:set-role": "ts-node -r tsconfig-paths/register scripts/backoffice-user.ts set-role",

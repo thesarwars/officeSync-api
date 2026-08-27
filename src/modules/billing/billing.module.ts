@@ -9,6 +9,7 @@ import { GuestEntitlementPort } from '../guest/guest-entitlement.port';
 import { DatabaseModule } from '../../core/db';
 import { STRIPE_CLIENT, STRIPE_API_VERSION, STRIPE_PLACEHOLDER_SECRET_KEY } from './stripe.constants';
 import { StripeService } from './stripe.service';
+import { StripeReadinessService } from './stripe-readiness.service';
 import { WebhookService } from './webhook.service';
 
 /**
@@ -19,7 +20,9 @@ import { WebhookService } from './webhook.service';
  * (project/task/user/guest/storage) and feature gate can inject it without
  * importing this module. Also rebinds the EPIC-02 GuestEntitlementPort to the
  * real entitlements-backed adapter (overriding the allow-all default), and
- * (EPIC-04) owns the Stripe client + checkout/portal/webhook flows.
+ * (EPIC-04) owns the Stripe client + checkout/portal/webhook flows, extended in
+ * EPIC-07 with the subscription lifecycle (change plan, cancel, resume) and a
+ * boot-time readiness check over the per-environment Stripe price wiring.
  */
 @Global()
 @Module({
@@ -47,6 +50,7 @@ import { WebhookService } from './webhook.service';
       inject: [ConfigService],
     },
     StripeService,
+    StripeReadinessService,
     WebhookService,
   ],
   exports: [BillingService, EntitlementsService, GuestEntitlementPort, STRIPE_CLIENT, StripeService, WebhookService],
