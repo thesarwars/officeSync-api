@@ -75,7 +75,12 @@ describe('EPIC-07 subscription lifecycle', () => {
   const stripeStub = {
     customers: {
       create: jest.fn(() => Promise.resolve({ id: 'cus_test_123' })),
-      retrieve: jest.fn(() => Promise.resolve({ deleted: false, invoice_settings: { default_payment_method: null } })),
+      retrieve: jest.fn(() =>
+        Promise.resolve({
+          deleted: false,
+          invoice_settings: { default_payment_method: null as Record<string, unknown> | null },
+        }),
+      ),
     },
     paymentMethods: {
       retrieve: jest.fn((id: string) =>

@@ -146,6 +146,10 @@ export const invoices = pgTable(
     currency: text('currency').notNull().default('USD'),
     status: invoiceStatusEnum('status').notNull(),
     billingReason: text('billing_reason'),
+    // Snapshots, not lookups (migration 0032): an invoice records what was charged
+    // at the time, so a later plan rename must not relabel it.
+    planName: text('plan_name'),
+    invoiceNumber: text('invoice_number'),
     invoicePdfUrl: text('invoice_pdf_url'),
     hostedInvoiceUrl: text('hosted_invoice_url'),
     paidAt: timestamp('paid_at', { withTimezone: true }),

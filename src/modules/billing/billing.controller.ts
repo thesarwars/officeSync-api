@@ -373,6 +373,8 @@ export class BillingController {
         currency: invoices.currency,
         status: invoices.status,
         billingReason: invoices.billingReason,
+        planName: invoices.planName,
+        invoiceNumber: invoices.invoiceNumber,
         hostedInvoiceUrl: invoices.hostedInvoiceUrl,
         invoicePdfUrl: invoices.invoicePdfUrl,
         paidAt: invoices.paidAt,

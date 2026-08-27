@@ -225,6 +225,13 @@
       "when": 1786604691042,
       "tag": "0031_subscription_status_default",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1786691091042,
+      "tag": "0032_invoice_plan_snapshot",
+      "breakpoints": true
     }
   ]
 }
