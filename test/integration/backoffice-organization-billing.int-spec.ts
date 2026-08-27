@@ -110,11 +110,18 @@ describe('STORY-030 back-office organization billing detail', () => {
   const stripeStub = {
     customers: {
       retrieve: jest.fn(() =>
-        Promise.resolve({ deleted: false, invoice_settings: { default_payment_method: { card: CARD_ON_FILE } } }),
+        Promise.resolve({
+          deleted: false,
+          invoice_settings: { default_payment_method: { type: 'card', card: CARD_ON_FILE } },
+        }),
       ),
       create: jest.fn(() => Promise.resolve({ id: `cus_should_never_be_created_${randomUUID().slice(0, 8)}` })),
     },
-    paymentMethods: { list: jest.fn(() => Promise.resolve({ data: [] })) },
+    // The card read now asks the subscription for its default method first, since
+    // that is where Checkout leaves it. Empty here, so these cases still exercise
+    // the customer-level fallback the stub above provides.
+    subscriptions: { list: jest.fn(() => Promise.resolve({ data: [] as Record<string, unknown>[] })) },
+    paymentMethods: { list: jest.fn(() => Promise.resolve({ data: [] })), retrieve: jest.fn() },
   };
 
   const originalStripeKey = process.env.STRIPE_SECRET_KEY;

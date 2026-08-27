@@ -3,7 +3,7 @@ import './setup/env';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 
-import { plans, workspaceMembers } from '../../src/schema';
+import { plans, subscriptions, workspaceMembers } from '../../src/schema';
 import { STRIPE_CLIENT } from '../../src/modules/billing/stripe.constants';
 import { createTenant, createUser, subscribeTenant } from './setup/factories';
 import {
@@ -57,8 +57,32 @@ describe('EPIC-07 subscription lifecycle', () => {
     },
   });
 
+  /** Stripe Link, as Checkout leaves it: no `card` object anywhere on it. */
+  const linkPaymentMethod = {
+    id: 'pm_link_1',
+    type: 'link',
+    link: { email: 'owner@example.test' },
+    billing_details: { email: 'owner@example.test' },
+  };
+
+  const cardPaymentMethod = {
+    id: 'pm_card_1',
+    type: 'card',
+    card: { brand: 'visa', last4: '4242', exp_month: 4, exp_year: 2030 },
+    billing_details: { email: null },
+  };
+
   const stripeStub = {
-    customers: { create: jest.fn(() => Promise.resolve({ id: 'cus_test_123' })) },
+    customers: {
+      create: jest.fn(() => Promise.resolve({ id: 'cus_test_123' })),
+      retrieve: jest.fn(() => Promise.resolve({ deleted: false, invoice_settings: { default_payment_method: null } })),
+    },
+    paymentMethods: {
+      retrieve: jest.fn((id: string) =>
+        Promise.resolve(id === 'pm_link_1' ? linkPaymentMethod : cardPaymentMethod),
+      ),
+      list: jest.fn(() => Promise.resolve({ data: [] as Record<string, unknown>[] })),
+    },
     checkout: { sessions: { create: jest.fn(() => Promise.resolve({ url: 'https://checkout.stripe.test/s' })) } },
     subscriptions: {
       list: jest.fn(() => Promise.resolve({ data: [] as Record<string, unknown>[] })),
@@ -84,7 +108,15 @@ describe('EPIC-07 subscription lifecycle', () => {
     stripeStub.customers.create.mockClear();
     stripeStub.subscriptions.list.mockClear();
     stripeStub.subscriptions.update.mockClear();
+    stripeStub.customers.retrieve.mockClear();
+    stripeStub.paymentMethods.retrieve.mockClear();
+    stripeStub.paymentMethods.list.mockClear();
     stripeStub.subscriptions.list.mockResolvedValue({ data: [] });
+    stripeStub.customers.retrieve.mockResolvedValue({
+      deleted: false,
+      invoice_settings: { default_payment_method: null },
+    });
+    stripeStub.paymentMethods.list.mockResolvedValue({ data: [] });
   });
 
   function bearer(
@@ -330,6 +362,90 @@ describe('EPIC-07 subscription lifecycle', () => {
         expect(res.status).toBe(403);
       }
       expect(stripeStub.subscriptions.update).not.toHaveBeenCalled();
+    });
+  });
+
+  // Regression: a workspace that had just paid showed "No payment method on file".
+  // The method was a Stripe Link one attached to the subscription, and the old read
+  // looked only at the customer's invoice settings and only for `type: 'card'`.
+  describe('GET /billing/payment-method', () => {
+    /** Point our row at a Stripe customer, which is what the read gates on. */
+    async function withCustomer(tenantId: string) {
+      await ctx.db
+        .update(subscriptions)
+        .set({ stripeCustomerId: 'cus_test_123' })
+        .where(eq(subscriptions.tenantId, tenantId));
+    }
+
+    it('reports the Link method the subscription will actually be charged on', async () => {
+      const { tenant, authz } = await workspace('owner');
+      await withCustomer(tenant.id);
+      stripeStub.subscriptions.list.mockResolvedValue({
+        data: [{ ...stripeSubscription(), default_payment_method: 'pm_link_1' }],
+      });
+
+      const res = await request(ctx.server).get('/billing/payment-method').set('Authorization', authz);
+
+      expect(res.status).toBe(200);
+      expect(body<{ paymentMethod: { type: string; email: string; brand: string | null } }>(res).data.paymentMethod)
+        .toMatchObject({ type: 'link', email: 'owner@example.test', brand: null, last4: null });
+    });
+
+    it('reports brand and last4 when the method is a card', async () => {
+      const { tenant, authz } = await workspace('owner');
+      await withCustomer(tenant.id);
+      stripeStub.subscriptions.list.mockResolvedValue({
+        data: [{ ...stripeSubscription(), default_payment_method: 'pm_card_1' }],
+      });
+
+      const res = await request(ctx.server).get('/billing/payment-method').set('Authorization', authz);
+
+      expect(body<{ paymentMethod: Record<string, unknown> }>(res).data.paymentMethod).toMatchObject({
+        type: 'card',
+        brand: 'visa',
+        last4: '4242',
+        expMonth: 4,
+        expYear: 2030,
+      });
+    });
+
+    it("falls back to the customer's default when the subscription carries none", async () => {
+      const { tenant, authz } = await workspace('owner');
+      await withCustomer(tenant.id);
+      stripeStub.subscriptions.list.mockResolvedValue({ data: [stripeSubscription()] });
+      stripeStub.customers.retrieve.mockResolvedValue({
+        deleted: false,
+        invoice_settings: { default_payment_method: cardPaymentMethod },
+      });
+
+      const res = await request(ctx.server).get('/billing/payment-method').set('Authorization', authz);
+
+      expect(body<{ paymentMethod: Record<string, unknown> }>(res).data.paymentMethod).toMatchObject({
+        type: 'card',
+        last4: '4242',
+      });
+    });
+
+    it('falls back to any method attached to the customer, whatever its type', async () => {
+      const { tenant, authz } = await workspace('owner');
+      await withCustomer(tenant.id);
+      stripeStub.subscriptions.list.mockResolvedValue({ data: [] });
+      stripeStub.paymentMethods.list.mockResolvedValue({ data: [linkPaymentMethod] });
+
+      const res = await request(ctx.server).get('/billing/payment-method').set('Authorization', authz);
+
+      expect(body<{ paymentMethod: { type: string } }>(res).data.paymentMethod).toMatchObject({ type: 'link' });
+      // The old code passed `type: 'card'` here, which is what hid Link entirely.
+      expect(stripeStub.paymentMethods.list).toHaveBeenCalledWith({ customer: 'cus_test_123', limit: 1 });
+    });
+
+    it('returns null when the workspace has no Stripe customer at all', async () => {
+      const { authz } = await workspace('owner', 'free');
+
+      const res = await request(ctx.server).get('/billing/payment-method').set('Authorization', authz);
+
+      expect(res.status).toBe(200);
+      expect(body<{ paymentMethod: null }>(res).data.paymentMethod).toBeNull();
     });
   });
 
