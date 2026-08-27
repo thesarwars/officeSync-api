@@ -660,7 +660,8 @@ export class OrganizationBillingService {
    * Bounds the card read, because a try/catch converts a Stripe *error* into a `200` but does
    * nothing about Stripe simply not answering. `BillingModule` constructs the SDK client with no
    * `timeout`, so the installed defaults apply — 80s per request with two network retries — and
-   * `getDefaultCard` issues up to two sequential calls. A blackholed Stripe would therefore hold
+   * `getDefaultCard` issues up to three sequential calls (subscription, customer, payment
+   * methods). A blackholed Stripe would therefore hold
    * this page for minutes: the card shares a `Promise.all` with every database leg, so nothing
    * else can render until it settles.
    *

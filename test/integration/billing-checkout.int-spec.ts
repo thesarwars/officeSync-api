@@ -29,7 +29,24 @@ describe('STORY-023 POST /billing/checkout', () => {
     checkout: {
       sessions: { create: jest.fn(() => Promise.resolve({ url: 'https://checkout.stripe.test/session_123' })) },
     },
+    // EPIC-07: checkout now asks Stripe whether this customer already has a live
+    // subscription before creating another one. Default to "none" so the existing
+    // first-purchase cases stay first purchases.
+    subscriptions: { list: jest.fn(() => Promise.resolve({ data: [] as Record<string, unknown>[] })) },
   };
+
+  /** A minimal Stripe subscription in `status`, as `subscriptions.list` returns it. */
+  const stripeSubscription = (status: string, id = 'sub_test_1') => ({
+    id,
+    status,
+    created: 1_700_000_000,
+    cancel_at_period_end: false,
+    items: {
+      data: [
+        { id: 'si_test_1', price: { id: 'price_pro_monthly', unit_amount: 1000, recurring: { interval: 'month' } } },
+      ],
+    },
+  });
 
   beforeAll(async () => {
     ctx = await createTestApp((builder) => builder.overrideProvider(STRIPE_CLIENT).useValue(stripeStub));
@@ -43,6 +60,8 @@ describe('STORY-023 POST /billing/checkout', () => {
     await truncateAll(ctx.db);
     stripeStub.customers.create.mockClear();
     stripeStub.checkout.sessions.create.mockClear();
+    stripeStub.subscriptions.list.mockClear();
+    stripeStub.subscriptions.list.mockResolvedValue({ data: [] });
   });
 
   function bearer(
@@ -130,6 +149,80 @@ describe('STORY-023 POST /billing/checkout', () => {
       .send({ planCode: 'enterprise', interval: 'year' });
 
     expect(res.status).toBe(400);
+  });
+
+  // STORY-040 — the invariant. Before EPIC-07 every one of these created a second
+  // Stripe subscription on the same customer, and both of them billed.
+  describe('STORY-040 single live subscription', () => {
+    it.each(['active', 'trialing', 'past_due', 'unpaid', 'paused'])(
+      'refuses checkout with 409 SUBSCRIPTION_EXISTS when a %s subscription already exists',
+      async (status) => {
+        const { tenant, authz } = await workspace('owner');
+        await subscribeTenant(ctx.db, tenant.id, 'pro');
+        // Both priced: the guard runs after price resolution, so an unpriced plan
+        // would 400 before it ever reached the state check under test.
+        await ctx.db.update(plans).set({ stripePriceIdMonthly: 'price_pro_monthly' }).where(eq(plans.code, 'pro'));
+        await ctx.db
+          .update(plans)
+          .set({ stripePriceIdMonthly: 'price_business_monthly' })
+          .where(eq(plans.code, 'business'));
+        stripeStub.subscriptions.list.mockResolvedValue({ data: [stripeSubscription(status)] });
+
+        const res = await request(ctx.server)
+          .post('/billing/checkout')
+          .set('Authorization', authz)
+          .send({ planCode: 'business', interval: 'month' });
+
+        expect(res.status).toBe(409);
+        expect(errorBody(res).code).toBe('SUBSCRIPTION_EXISTS');
+        expect(stripeStub.checkout.sessions.create).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['canceled', 'incomplete', 'incomplete_expired'])(
+      'still allows checkout when the only subscription is %s',
+      async (status) => {
+        const { tenant, authz } = await workspace('owner');
+        await subscribeTenant(ctx.db, tenant.id, 'pro');
+        await ctx.db.update(plans).set({ stripePriceIdMonthly: 'price_pro_monthly' }).where(eq(plans.code, 'pro'));
+        stripeStub.subscriptions.list.mockResolvedValue({ data: [stripeSubscription(status)] });
+
+        const res = await request(ctx.server)
+          .post('/billing/checkout')
+          .set('Authorization', authz)
+          .send({ planCode: 'pro', interval: 'month' });
+
+        expect(res.status).toBe(200);
+        expect(stripeStub.checkout.sessions.create).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('the old double-checkout sequence now stops at the second attempt', async () => {
+      const { tenant, authz } = await workspace('owner');
+      await subscribeTenant(ctx.db, tenant.id, 'pro');
+      await ctx.db.update(plans).set({ stripePriceIdMonthly: 'price_pro_monthly' }).where(eq(plans.code, 'pro'));
+      await ctx.db
+        .update(plans)
+        .set({ stripePriceIdMonthly: 'price_business_monthly' })
+        .where(eq(plans.code, 'business'));
+
+      const first = await request(ctx.server)
+        .post('/billing/checkout')
+        .set('Authorization', authz)
+        .send({ planCode: 'pro', interval: 'month' });
+      expect(first.status).toBe(200);
+
+      // What Stripe looks like once that first session has been paid.
+      stripeStub.subscriptions.list.mockResolvedValue({ data: [stripeSubscription('active')] });
+
+      const second = await request(ctx.server)
+        .post('/billing/checkout')
+        .set('Authorization', authz)
+        .send({ planCode: 'business', interval: 'month' });
+
+      expect(second.status).toBe(409);
+      expect(stripeStub.checkout.sessions.create).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('rejects business + year: business has no yearly Stripe price configured', async () => {

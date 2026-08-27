@@ -19,6 +19,17 @@ type SubscriptionStatus = (typeof subscriptionStatusEnum.enumValues)[number];
 type InvoiceStatus = (typeof invoiceStatusEnum.enumValues)[number];
 
 /**
+ * An invoice line, with the two places the pinned API version exposes its price.
+ * `pricing.price_details.price` is the current shape and `price.id` the legacy one;
+ * both are present on a live invoice today, and reading either keeps this working
+ * across the version bump that eventually drops one.
+ */
+type InvoiceLineWithPrice = Stripe.InvoiceLineItem & {
+  pricing?: { price_details?: { price?: string | null } | null } | null;
+  price?: { id?: string | null } | null;
+};
+
+/**
  * WebhookService (EPIC-04, STORY-024)
  *
  * Applies verified Stripe webhook events to the billing tables. Every event is
@@ -198,6 +209,9 @@ export class WebhookService {
       invoicePdfUrl: invoice.invoice_pdf ?? null,
       hostedInvoiceUrl: invoice.hosted_invoice_url ?? null,
       paidAt,
+      // Snapshotted now rather than joined later — see migration 0032.
+      planName: await this.resolveInvoicePlanName(tx, invoice),
+      invoiceNumber: invoice.number ?? null,
     };
 
     await tx
@@ -246,6 +260,28 @@ export class WebhookService {
     if (any) return any.id;
 
     throw new Error('Cannot create a subscription from a webhook: no plan rows exist');
+  }
+
+  /**
+   * The plan an invoice is for, by name, or `null` when no line maps to one we know.
+   *
+   * A plan change produces **two** lines — a credit for the unused time on the old
+   * plan and a charge for the new one — so the last positively-priced line is the
+   * plan the customer actually moved onto. Taking the first line would label that
+   * invoice with the plan they just left.
+   */
+  private async resolveInvoicePlanName(tx: DbTransaction, invoice: Stripe.Invoice): Promise<string | null> {
+    const lines = (invoice.lines?.data ?? []) as InvoiceLineWithPrice[];
+    const charged = lines.filter((line) => (line.amount ?? 0) > 0);
+    const line = charged[charged.length - 1] ?? lines[lines.length - 1];
+
+    const priceId = line?.pricing?.price_details?.price ?? line?.price?.id;
+    if (!priceId) return null;
+
+    const plan = await tx.query.plans.findFirst({
+      where: or(eq(plans.stripePriceIdMonthly, priceId), eq(plans.stripePriceIdYearly, priceId)),
+    });
+    return plan?.name ?? null;
   }
 
   private async resolvePlanId(tx: DbTransaction, priceId: string): Promise<string | undefined> {
